@@ -397,11 +397,11 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Mejora** · Proteger el proxy de mapas con autorización, validación de operaciones y límites de uso. Inventariar Google Maps, OpenStreetMap, Nominatim y OSRM, sus cuotas y contingencias. Revisar los recursos remotos de tracking y navegación.
 - **Prioridad** · P0
 - **Estado actual** · EN DESARROLLO
-- **Archivos afectados** · backend/index.js, ambos app.json, app-chofer/src/utils/guidedNavigation.js, pantallas MapScreen*, web-operador/src/App.jsx y PublicTracking.jsx
+- **Archivos afectados** · backend/index.js, backend/maps-lookup.js, backend/.env.example, ambos app.json, app-chofer/src/utils/guidedNavigation.js, pantallas MapScreen*, web-operador/src/App.jsx y PublicTracking.jsx
 - **Dependencias** · AUT-01, MAP-02
 - **Criterios de aceptación** · El proxy aplica límites sin romper geocodificación, navegación o tracking. Cada proveedor tiene configuración y comportamiento ante fallos documentados.
 - **Pruebas necesarias** · Solicitudes fuera de cuota, proveedor lento o caído, permisos, rutas, ETA y carga parcial de recursos remotos.
-- **Resultado de las pruebas** · Se restringió el adaptador a origen OSRM explícito en loopback. Evaluación de datos, recursos y aislamiento documentada. Pendientes límites operativos y proveedor real. Ver pruebas/pru-01/RUTAS.md.
+- **Resultado de las pruebas** · Se restringió el adaptador a origen OSRM explícito en loopback. Evaluación de datos, recursos y aislamiento documentada. Pendientes límites operativos y proveedor real. Ver pruebas/pru-01/RUTAS.md. Android Pasajero usa una ruta autenticada del backend. En Node se verificaron lista de operaciones, validación de parámetros, retención del secreto en el servidor, cupo y cierre del servicio sin credencial. La prueba usó un proveedor simulado y no generó solicitudes externas. Pendientes credencial de servidor, cuota externa sin cargos, conectividad real y verificación física.
 - **Última actualización** · 2026-12-04
 
 ## Estimación y cálculo de tarifas

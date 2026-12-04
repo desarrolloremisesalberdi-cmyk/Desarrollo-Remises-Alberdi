@@ -2,9 +2,9 @@ import AdvertisementBanner from '../AdvertisementBanner';
 import { useTripQuote } from '../use-trip-quote';
 import { useNativeNotifications } from '../native-notifications';
 import { useActiveTrip } from '../use-active-trip';
-import { attachSessionSocket, apiFetch, onSessionLost, sessionToken } from '../session';
+import { attachSessionSocket, apiFetch, onSessionLost, sessionHeaders, sessionToken } from '../session';
 import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
-import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
+import { API_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Image, TextInput, ActivityIndicator, Vibration, Alert, Modal, ScrollView, Linking, Keyboard, Platform } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
@@ -22,6 +22,7 @@ const CASILDA_LAT = -33.044167;
 const CASILDA_LNG = -61.168056;
 const CASILDA_LOCATION = `${CASILDA_LAT},${CASILDA_LNG}`;
 const CASILDA_RADIUS = 12000; // 12 km de radio para cubrir toda el área de Casilda y accesos
+const MAPS_LOOKUP_URL = `${API_URL}/api/maps`;
 const LOCALIDADES_VECINAS = [
   'sanford', 'pujato', 'fuentes', 'arequito', 'carcaraña', 'carcarana',
   'los molinos', 'chabas', 'chabás', 'correa', 'villada', 'arnaldi', 'firmat'
@@ -190,6 +191,8 @@ export default function MapScreen({ route, navigation }) {
     }
   }, [routeCoordinates, panelHeight, followMap, driving, position?.lat, position?.lng]);
 
+  const placesRequest = { url: MAPS_LOOKUP_URL, useOnPlatform: 'all', headers: sessionHeaders() };
+
   const resolverGeocodificacion = async (direccion) => {
     if (!direccion || !direccion.trim()) return null;
     const query = direccion.trim();
@@ -197,8 +200,8 @@ export default function MapScreen({ route, navigation }) {
       const dirCompleta = query.toLowerCase().includes('casilda') 
         ? query 
         : `${query}, Casilda, Santa Fe, Argentina`;
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(dirCompleta)}&key=${GOOGLE_MAPS_API_KEY}`;
-      const res = await fetch(url);
+      const url = `${MAPS_LOOKUP_URL}/geocode/json?address=${encodeURIComponent(dirCompleta)}`;
+      const res = await apiFetch(url);
       const data = await res.json();
       if (data.status === 'OK' && data.results && data.results.length > 0) {
         const item = data.results[0];
@@ -1272,8 +1275,8 @@ export default function MapScreen({ route, navigation }) {
                           }
                         }
                       }}
+                      requestUrl={placesRequest}
                       query={{
-                        key: GOOGLE_MAPS_API_KEY,
                         language: 'es',
                         components: 'country:ar',
                         location: CASILDA_LOCATION,
@@ -1340,8 +1343,8 @@ export default function MapScreen({ route, navigation }) {
                           }
                         }
                       }}
+                      requestUrl={placesRequest}
                       query={{
-                        key: GOOGLE_MAPS_API_KEY,
                         language: 'es',
                         components: 'country:ar',
                         location: CASILDA_LOCATION,
@@ -1898,7 +1901,8 @@ export default function MapScreen({ route, navigation }) {
                         onPress={(data, details = null) => {
                           setCoordsOrigenSim({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                         }}
-                        query={{ key: GOOGLE_MAPS_API_KEY, language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
+                        requestUrl={placesRequest}
+                        query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                       />
                     </View>
@@ -1913,7 +1917,8 @@ export default function MapScreen({ route, navigation }) {
                         onPress={(data, details = null) => {
                           setCoordsDestinoSim({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                         }}
-                        query={{ key: GOOGLE_MAPS_API_KEY, language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
+                        requestUrl={placesRequest}
+                        query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                       />
                     </View>

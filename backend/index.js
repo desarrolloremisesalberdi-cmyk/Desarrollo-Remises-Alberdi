@@ -207,17 +207,7 @@ app.get('/', (req, res) => {
     config.links[name].replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')));
 });
 
-// Proxy de Google Maps para evitar CORS en Web
-app.use('/api/maps', async (req, res) => {
-  const targetUrl = `https://maps.googleapis.com/maps/api${req.url}`;
-  try {
-    const response = await fetch(targetUrl);
-    const data = await response.json();
-    res.json(data);
-  } catch (error) {
-    res.status(502).json({ error: 'No se pudo consultar el proveedor de mapas' });
-  }
-});
+app.use('/api/maps', require('./maps-lookup').createMapsLookup(env));
 
 // Registro de Pasajero
 app.post('/api/users/register', async (req, res) => {

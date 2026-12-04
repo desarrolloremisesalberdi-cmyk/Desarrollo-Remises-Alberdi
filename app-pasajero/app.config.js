@@ -15,9 +15,8 @@ module.exports = ({ config }) => {
   }
   apiOrigin(mode, process.env.EXPO_PUBLIC_ALBERDI_API_URL, process.env.EXPO_PUBLIC_ALBERDI_ALLOW_PRODUCTION, false);
   const androidKey = process.env.ALBERDI_GOOGLE_MAPS_ANDROID_API_KEY;
-  const clientKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
-  if (mode === 'production' && (!androidKey || androidKey === 'replace-me' || !clientKey || clientKey === 'replace-me')) {
-    throw new Error('Configurá las claves de mapas para la compilación de producción');
+  if (mode === 'production' && (!androidKey || androidKey === 'replace-me')) {
+    throw new Error('Configurá la clave de Maps SDK Android para la compilación de producción');
   }
   const mapsKey = androidKey === 'replace-me' ? '' : androidKey;
   if (!mapsKey) return config;
