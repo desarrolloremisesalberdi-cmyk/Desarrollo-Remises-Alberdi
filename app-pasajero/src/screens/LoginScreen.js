@@ -1,10 +1,12 @@
+import { AuthError, AuthForm, PasswordInput } from '../AuthForm';
+import { API_URL } from '../config';
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, useColorScheme, Switch } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, Switch, Keyboard } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com'; 
+import { keepSession, restoreSession } from '../session';
 
 export default function LoginScreen({ navigation }) {
+  const [errorMessage, setErrorMessage] = useState('');
   const [identificador, setIdentificador] = useState('');
   const [clave, setClave] = useState('');
   const [recordar, setRecordar] = useState(false);
@@ -16,30 +18,19 @@ export default function LoginScreen({ navigation }) {
   useEffect(() => {
     const initAuth = async () => {
       try {
-        // 1. Verificar si existe sesión persistente (Móvil y Web) para evitar cierres en llamadas o segundo plano
-        const savedSession = await AsyncStorage.getItem('pasajero_session');
-        if (savedSession) {
-          const user = JSON.parse(savedSession);
-          if (user && user.id) {
-            navigation.replace('Map', { user });
-            return;
-          }
-        }
-
+        await AsyncStorage.removeItem('pasajero_clave');
         if (Platform.OS === 'web') {
-          const savedUser = localStorage.getItem('pasajero_user');
-          if (savedUser) {
-            navigation.replace('Map', { user: JSON.parse(savedUser) });
-            return;
-          }
+          localStorage.removeItem('pasajero_clave');
+          localStorage.removeItem('pasajero_user');
         }
-
-        // 2. Si no hay sesión activa, cargar credenciales recordadas si existen
+        const profile = await restoreSession();
+        if (profile) {
+          navigation.replace('Map', { user: profile });
+          return;
+        }
         const savedId = await AsyncStorage.getItem('pasajero_id');
-        const savedClave = await AsyncStorage.getItem('pasajero_clave');
-        if (savedId && savedClave) {
+        if (savedId) {
           setIdentificador(savedId);
-          setClave(savedClave);
           setRecordar(true);
         }
       } catch (e) {
@@ -52,8 +43,10 @@ export default function LoginScreen({ navigation }) {
   }, []);
 
   const handleLogin = async () => {
+    Keyboard.dismiss();
+    setErrorMessage('');
     if (!identificador || !clave) {
-      alert('Por favor ingresá tu DNI/Email y contraseña');
+      setErrorMessage('Por favor ingresá tu DNI/Email y contraseña');
       return;
     }
 
@@ -68,26 +61,22 @@ export default function LoginScreen({ navigation }) {
       const data = await response.json();
       
       if (data.success) {
+        await keepSession(data.session);
         // Guardar sesión activa persistente del pasajero
-        await AsyncStorage.setItem('pasajero_session', JSON.stringify(data.user));
 
         if (recordar) {
           await AsyncStorage.setItem('pasajero_id', identificador);
-          await AsyncStorage.setItem('pasajero_clave', clave);
         } else {
           await AsyncStorage.removeItem('pasajero_id');
           await AsyncStorage.removeItem('pasajero_clave');
         }
 
-        if (Platform.OS === 'web') {
-          localStorage.setItem('pasajero_user', JSON.stringify(data.user));
-        }
         navigation.replace('Map', { user: data.user });
       } else {
-        alert(data.error || 'No se pudo iniciar sesión');
+        setErrorMessage(data.error || 'No se pudo iniciar sesión');
       }
     } catch (error) {
-      alert('Hubo un problema de conexión con el servidor.');
+      setErrorMessage('Hubo un problema de conexión con el servidor.');
     } finally {
       setLoading(false);
     }
@@ -95,14 +84,14 @@ export default function LoginScreen({ navigation }) {
 
   if (comprobandoSesion) {
     return (
-      <View style={[styles.container, { backgroundColor: theme.bg, justifyContent: 'center', alignItems: 'center' }]}>
+      <View style={[styles.container, { flex: 1, backgroundColor: theme.bg, justifyContent: 'center', alignItems: 'center' }]}>
         <ActivityIndicator size="large" color={theme.accent} />
       </View>
     );
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+    <AuthForm backgroundColor={theme.bg} contentStyle={styles.container}>
       <Text style={[styles.title, { color: theme.text }]}>Taxis Alberdi</Text>
       
       <TextInput 
@@ -113,11 +102,11 @@ export default function LoginScreen({ navigation }) {
         onChangeText={setIdentificador}
         autoCapitalize="none"
       />
-      <TextInput 
+      <PasswordInput 
         style={[styles.input, { backgroundColor: theme.cardBg, borderColor: theme.border, color: theme.text }]}
         placeholder="Contraseña"
         placeholderTextColor={theme.placeholder}
-        secureTextEntry
+        iconColor={theme.placeholder}
         value={clave}
         onChangeText={setClave}
       />
@@ -132,7 +121,9 @@ export default function LoginScreen({ navigation }) {
         />
       </View>
 
-      <TouchableOpacity 
+      <AuthError message={errorMessage} />
+
+      <TouchableOpacity accessibilityRole="button" 
         style={[styles.button, { backgroundColor: theme.accent }]}
         onPress={handleLogin}
         disabled={loading}
@@ -145,17 +136,17 @@ export default function LoginScreen({ navigation }) {
       </TouchableOpacity>
 
       <View style={styles.linksContainer}>
-        <TouchableOpacity onPress={() => navigation.navigate('ForgotPassword')}>
+        <TouchableOpacity accessibilityRole="button" onPress={() => navigation.navigate('ForgotPassword')}>
           <Text style={[styles.linkText, { color: theme.accent }]}>¿Olvidaste tu contraseña?</Text>
         </TouchableOpacity>
         
-        <TouchableOpacity onPress={() => navigation.navigate('Register')} style={{ marginTop: 15 }}>
+        <TouchableOpacity accessibilityRole="button" onPress={() => navigation.navigate('Register')} style={{ marginTop: 15 }}>
           <Text style={[styles.linkText, { color: theme.text }]}>
             ¿No tienes cuenta? <Text style={{ color: theme.accent, fontWeight: '700' }}>Regístrate aquí</Text>
           </Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </AuthForm>
   );
 }
 
@@ -179,7 +170,6 @@ const lightTheme = {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
     padding: 30,
     justifyContent: 'center',
   },

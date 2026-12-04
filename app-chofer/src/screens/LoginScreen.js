@@ -1,9 +1,11 @@
+import { AuthError, AuthForm, PasswordInput } from '../AuthForm';
+import { keepSession, restoreSession } from '../session';
+import { API_URL } from '../config';
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform, useColorScheme, Switch, Image, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Platform, Switch, Image, ActivityIndicator, Keyboard } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
 
 async function obtenerUbicacionRealAlLoguear() {
   const fallbackCasilda = { latitude: -33.044167, longitude: -61.168056 };
@@ -50,6 +52,7 @@ async function obtenerUbicacionRealAlLoguear() {
 }
 
 export default function LoginScreen({ navigation }) {
+  const [errorMessage, setErrorMessage] = useState('');
   const [dni, setDni] = useState('');
   const [clave, setClave] = useState('');
   const [recordar, setRecordar] = useState(false);
@@ -62,30 +65,19 @@ export default function LoginScreen({ navigation }) {
   useEffect(() => {
     const initAuth = async () => {
       try {
-        // 1. Verificar si existe sesión persistente del chofer (para que llamadas o segundo plano no lo deslogueen)
-        const savedChoferStr = await AsyncStorage.getItem('chofer_session');
-        if (savedChoferStr) {
-          const savedChofer = JSON.parse(savedChoferStr);
-          if (savedChofer && (savedChofer.id || savedChofer.dni)) {
-            navigation.replace('Main', { chofer: savedChofer });
-            return;
-          }
-        }
-
+        await AsyncStorage.removeItem('chofer_clave');
         if (Platform.OS === 'web') {
-          const savedChofer = localStorage.getItem('chofer_user');
-          if (savedChofer) {
-            navigation.replace('Main', { chofer: JSON.parse(savedChofer) });
-            return;
-          }
+          localStorage.removeItem('chofer_clave');
+          localStorage.removeItem('chofer_user');
         }
-
-        // 2. Si no hay sesión activa, cargar credenciales recordadas
+        const profile = await restoreSession();
+        if (profile) {
+          navigation.replace('Main', { chofer: profile });
+          return;
+        }
         const savedDni = await AsyncStorage.getItem('chofer_dni');
-        const savedClave = await AsyncStorage.getItem('chofer_clave');
-        if (savedDni && savedClave) {
+        if (savedDni) {
           setDni(savedDni);
-          setClave(savedClave);
           setRecordar(true);
         }
       } catch (e) {
@@ -98,8 +90,10 @@ export default function LoginScreen({ navigation }) {
   }, []);
 
   const handleLogin = async () => {
+    Keyboard.dismiss();
+    setErrorMessage('');
     if (!dni || !clave) {
-      alert('Por favor ingresá tu DNI y Clave');
+      setErrorMessage('Por favor ingresá tu DNI y Clave');
       return;
     }
 
@@ -120,7 +114,8 @@ export default function LoginScreen({ navigation }) {
       });
       const data = await response.json();
       
-      if (data.success) {
+      if (data.success && data.session?.token) {
+        await keepSession(data.session);
         const choferConGps = {
           ...data.chofer,
           lat: gpsCoords ? gpsCoords.latitude : data.chofer.lat,
@@ -128,32 +123,27 @@ export default function LoginScreen({ navigation }) {
         };
 
         // Guardar sesión activa persistente del chofer (para que llamadas u otras apps no cierren la sesión)
-        await AsyncStorage.setItem('chofer_session', JSON.stringify(choferConGps));
 
         if (recordar) {
           await AsyncStorage.setItem('chofer_dni', dni.trim());
-          await AsyncStorage.setItem('chofer_clave', clave);
         } else {
           await AsyncStorage.removeItem('chofer_dni');
           await AsyncStorage.removeItem('chofer_clave');
         }
 
-        if (Platform.OS === 'web') {
-          localStorage.setItem('chofer_user', JSON.stringify(choferConGps));
-        }
         navigation.replace('Main', {
           chofer: choferConGps,
           initialLocation: gpsCoords || null,
         });
       } else {
         if (data.error === 'suspended') {
-          alert('Usuario bloqueado. Comuniquese con el operador.');
+          setErrorMessage('Usuario bloqueado. Comuniquese con el operador.');
         } else {
-          alert(data.error || 'Error al iniciar sesión');
+          setErrorMessage(data.error || 'Error al iniciar sesión');
         }
       }
     } catch (error) {
-      alert('Error al conectar con el servidor');
+      setErrorMessage('Error al conectar con el servidor');
     } finally {
       setCargandoLogin(false);
     }
@@ -168,7 +158,7 @@ export default function LoginScreen({ navigation }) {
   }
 
   return (
-    <ScrollView contentContainerStyle={[styles.container, { backgroundColor: theme.bg }]}>
+    <AuthForm backgroundColor={theme.bg} contentStyle={styles.container}>
       <View style={{ alignItems: 'center', marginBottom: 24 }}>
         <Image 
           source={require('../../assets/logo-alberdi.png')} 
@@ -193,11 +183,11 @@ export default function LoginScreen({ navigation }) {
           value={dni}
           onChangeText={setDni}
         />
-        <TextInput 
+        <PasswordInput 
           style={[styles.input, { backgroundColor: 'rgba(15, 23, 42, 0.8)', borderColor: theme.border, color: theme.text }]} 
           placeholder="Clave (Asignada por Operador)" 
           placeholderTextColor={theme.placeholder}
-          secureTextEntry={true} 
+          iconColor={theme.placeholder} 
           value={clave}
           onChangeText={setClave}
         />
@@ -212,7 +202,9 @@ export default function LoginScreen({ navigation }) {
           />
         </View>
 
-        <TouchableOpacity 
+        <AuthError message={errorMessage} />
+
+        <TouchableOpacity accessibilityRole="button" 
           style={[styles.button, { backgroundColor: '#10b981', opacity: cargandoLogin ? 0.8 : 1 }]}
           onPress={handleLogin}
           disabled={cargandoLogin}
@@ -226,8 +218,9 @@ export default function LoginScreen({ navigation }) {
             <Text style={styles.buttonText}>⚡ Entrar a Trabajar</Text>
           )}
         </TouchableOpacity>
+        <Text style={styles.passwordHelp}>Para obtener, recuperar o cambiar tu clave, comunicate con el operador.</Text>
       </View>
-    </ScrollView>
+    </AuthForm>
   );
 }
 
@@ -294,6 +287,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.5,
   },
+  passwordHelp: { color: '#94a3b8', fontSize: 13, textAlign: 'center', marginTop: 16 },
   switchContainer: {
     flexDirection: 'row',
     alignItems: 'center',

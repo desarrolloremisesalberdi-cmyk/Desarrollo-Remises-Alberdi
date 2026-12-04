@@ -1,3 +1,5 @@
+import { apiFetch, readAttachment } from '../session';
+import { API_URL } from '../config';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   DollarSign, 
@@ -13,7 +15,6 @@ import {
   RotateCcw 
 } from 'lucide-react';
 
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
 
 export default function Finances() {
   // Modos principales: 'semana', 'quincena', 'mes', 'hoy', 'todo'
@@ -35,7 +36,7 @@ export default function Finances() {
 
   useEffect(() => {
     // 1. Obtener viajes para finanzas
-    fetch(`${API_URL}/api/finanzas/admin`)
+    apiFetch(`${API_URL}/api/finanzas/admin`)
       .then(res => res.json())
       .then(data => {
         if (data.success && Array.isArray(data.viajes)) {
@@ -45,7 +46,7 @@ export default function Finances() {
       .catch(err => console.error("Error fetching finances:", err));
 
     // 2. Obtener lista completa de choferes registrados
-    fetch(`${API_URL}/api/choferes`)
+    apiFetch(`${API_URL}/api/choferes`)
       .then(res => res.json())
       .then(data => {
         if (data.success && Array.isArray(data.choferes)) {
@@ -55,7 +56,7 @@ export default function Finances() {
       .catch(err => console.error("Error fetching choferes:", err));
 
     // 3. Obtener configuración de tarifas
-    fetch(`${API_URL}/api/tarifas`)
+    apiFetch(`${API_URL}/api/tarifas`)
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -507,10 +508,19 @@ export default function Finances() {
                       <span className={`pay-badge ${(trip.metodo_pago === 'mercadopago' || trip.metodo_pago === 'transferencia') ? 'pay-mp' : 'pay-cash'}`}>
                         {trip.metodo_pago === 'transferencia' ? 'transferencia' : (trip.metodo_pago || 'efectivo')}
                       </span>
-                      {trip.comprobante_url && (
+                      {trip.tiene_comprobante && (
                         <button
                           type="button"
-                          onClick={() => setReceiptModal(trip)}
+                          onClick={async () => {
+                            try {
+                              const response = await apiFetch(API_URL + '/api/viajes/' + encodeURIComponent(trip.id) + '/comprobante');
+                              if (!response.ok) throw new Error('Sin acceso al comprobante');
+                              const { acceso } = await response.json();
+                              const comprobante_url = await readAttachment(acceso);
+                              if (!comprobante_url) throw new Error();
+                              setReceiptModal({ ...trip, comprobante_url });
+                            } catch { window.alert('No se pudo consultar el comprobante.'); }
+                          }}
                           style={{
                             background: 'rgba(59, 130, 246, 0.2)',
                             border: '1px solid rgba(59, 130, 246, 0.4)',

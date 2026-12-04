@@ -1,3 +1,6 @@
+import { API_URL } from '../config';
+import { apiFetch } from '../session';
+
 // Motor de Navegación GPS Guiada Paso a Paso (Turn-by-Turn en Español)
 
 export function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
@@ -88,21 +91,14 @@ export async function obtenerRutaGuiada(origenLat, origenLng, destinoLat, destin
   }
 
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${oLng},${oLat};${dLng},${dLat}?overview=full&geometries=geojson&steps=true`;
-    const res = await fetch(url);
-    const data = await res.json();
-
-    if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
-      return crearRutaDirectaFallback(oLat, oLng, dLat, dLng, targetLabel);
-    }
-
-    const route = data.routes[0];
-    const coords = (route.geometry?.coordinates || []).map(([lng, lat]) => ({
-      latitude: lat,
-      longitude: lng,
-    }));
-
-    const rawSteps = route.legs?.[0]?.steps || [];
+    const res = await apiFetch(`${API_URL}/api/viajes/ruta`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ origen: { lat: oLat, lng: oLng }, destino: { lat: dLat, lng: dLng } }),
+    });
+    if (!res.ok) return null;
+    const { ruta: route } = await res.json();
+    const coords = route.coordinates.map(({ lat, lng }) => ({ latitude: lat, longitude: lng }));
+    const rawSteps = route.steps;
     const steps = rawSteps.map((st, idx) => {
       const loc = st.maneuver?.location || [dLng, dLat];
       const mType = st.maneuver?.type || 'turn';
@@ -123,13 +119,11 @@ export async function obtenerRutaGuiada(origenLat, origenLng, destinoLat, destin
     });
 
     return {
-      coordinates: coords.length > 0 ? coords : [
-        { latitude: oLat, longitude: oLng },
-        { latitude: dLat, longitude: dLng },
-      ],
-      totalDistanceMeters: Math.round(route.distance || 0),
-      totalDurationSeconds: Math.round(route.duration || 0),
+      coordinates: coords,
+      totalDistanceMeters: route.distanceMeters,
+      totalDurationSeconds: route.durationSeconds,
       steps,
+      simulated: route.simulated,
       targetLabel,
       origenLat: oLat,
       origenLng: oLng,
@@ -137,66 +131,23 @@ export async function obtenerRutaGuiada(origenLat, origenLng, destinoLat, destin
       destinoLng: dLng,
     };
   } catch (error) {
-    console.warn('Fallback ruta directa GPS:', error);
-    return crearRutaDirectaFallback(oLat, oLng, dLat, dLng, targetLabel);
+    return null;
   }
 }
 
-function crearRutaDirectaFallback(oLat, oLng, dLat, dLng, targetLabel) {
-  const dist = calcularDistanciaMetros(oLat, oLng, dLat, dLng);
-  return {
-    coordinates: [
-      { latitude: oLat, longitude: oLng },
-      { latitude: dLat, longitude: dLng },
-    ],
-    totalDistanceMeters: dist,
-    totalDurationSeconds: Math.max(30, Math.round(dist / 8)),
-    steps: [
-      {
-        index: 0,
-        type: 'depart',
-        modifier: 'straight',
-        streetName: '',
-        distanceMeters: dist,
-        durationSeconds: Math.max(30, Math.round(dist / 8)),
-        maneuverLat: oLat,
-        maneuverLng: oLng,
-        icon: '⬆️',
-        actionText: `Diríjase hacia ${targetLabel}`,
-      },
-      {
-        index: 1,
-        type: 'arrive',
-        modifier: 'straight',
-        streetName: '',
-        distanceMeters: 0,
-        durationSeconds: 0,
-        maneuverLat: dLat,
-        maneuverLng: dLng,
-        icon: '🏁',
-        actionText: `Llegaste a ${targetLabel}`,
-      },
-    ],
-    targetLabel,
-    origenLat: oLat,
-    origenLng: oLng,
-    destinoLat: dLat,
-    destinoLng: dLng,
-  };
-}
 
-/**
- * Calcula la instrucción exacta actual ("En 200 m gire a la derecha por...") según la posición GPS en vivo del chofer.
- */
 export function calcularEstadoNavegacionEnVivo(ruta, currentLat, currentLng, currentStepIdx = 0) {
   if (!ruta || !ruta.steps || ruta.steps.length === 0) return null;
+  if (!Number.isFinite(currentLat) || Math.abs(currentLat) > 90 ||
+      !Number.isFinite(currentLng) || Math.abs(currentLng) > 180 ||
+      !Number.isFinite(ruta.destinoLat) || Math.abs(ruta.destinoLat) > 90 ||
+      !Number.isFinite(ruta.destinoLng) || Math.abs(ruta.destinoLng) > 180) return null;
 
   const steps = ruta.steps;
   const distTotalDestino = calcularDistanciaMetros(currentLat, currentLng, ruta.destinoLat, ruta.destinoLng);
 
   // Si ya está a menos de 35 metros del destino final
   if (distTotalDestino <= 35) {
-    const lastStep = steps[steps.length - 1];
     return {
       stepIndex: steps.length - 1,
       icon: '🏁',
@@ -204,8 +155,8 @@ export function calcularEstadoNavegacionEnVivo(ruta, currentLat, currentLng, cur
       subInstruction: `Estás a ${distTotalDestino} m del punto marcado`,
       speechText: `Llegaste a ${ruta.targetLabel}`,
       distToNextTurnMeters: 0,
-      remainingTotalMeters: distTotalDestino,
-      etaMinutes: 1,
+      remainingTotalMeters: 0,
+      etaMinutes: 0,
       hasArrived: true,
     };
   }
@@ -267,8 +218,7 @@ export function calcularEstadoNavegacionEnVivo(ruta, currentLat, currentLng, cur
     subInstruction = `Rumbo a ${ruta.targetLabel}`;
   }
 
-  // Estimar tiempo restante (promedio urbano ~30 km/h = 500m/min)
-  const etaMinutes = Math.max(1, Math.round(distTotalDestino / 450));
+  const etaMinutes = Math.ceil(ruta.totalDurationSeconds / 60);
 
   return {
     stepIndex: nextTurnIdx,
@@ -277,7 +227,7 @@ export function calcularEstadoNavegacionEnVivo(ruta, currentLat, currentLng, cur
     subInstruction,
     speechText,
     distToNextTurnMeters: distToManeuver,
-    remainingTotalMeters: distTotalDestino,
+    remainingTotalMeters: ruta.totalDistanceMeters,
     etaMinutes,
     hasArrived: false,
   };

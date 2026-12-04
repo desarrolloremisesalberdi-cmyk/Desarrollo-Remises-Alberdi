@@ -1,9 +1,11 @@
+import { AuthError, AuthForm, PasswordInput } from '../AuthForm';
+import { API_URL } from '../config';
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Keyboard, Platform } from 'react-native';
 
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
 
 export default function ResetPasswordScreen({ route, navigation }) {
+  const [errorMessage, setErrorMessage] = useState('');
   const email = route.params?.email || '';
   const initialToken = route.params?.token || '';
   const [token, setToken] = useState(initialToken);
@@ -13,12 +15,14 @@ export default function ResetPasswordScreen({ route, navigation }) {
   const theme = isDarkMode ? darkTheme : lightTheme;
 
   const handleReset = async () => {
+    Keyboard.dismiss();
+    setErrorMessage('');
     if (!token || !token.trim()) {
-      Alert.alert('Código requerido', 'Por favor ingresa el código de 6 dígitos.');
+      setErrorMessage('Por favor ingresa el código de 6 dígitos.');
       return;
     }
     if (!nuevaClave || nuevaClave.trim().length < 4) {
-      Alert.alert('Contraseña corta', 'Por favor ingresa una nueva contraseña de al menos 4 caracteres.');
+      setErrorMessage('Por favor ingresa una nueva contraseña de al menos 4 caracteres.');
       return;
     }
 
@@ -37,7 +41,7 @@ export default function ResetPasswordScreen({ route, navigation }) {
 
       const data = await response.json();
       if (data.success) {
-        Alert.alert(
+        const showSuccess = () => Alert.alert(
           '¡Éxito!',
           'Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva clave.',
           [
@@ -47,19 +51,25 @@ export default function ResetPasswordScreen({ route, navigation }) {
             }
           ]
         );
+        if (Platform.OS === 'web') {
+          window.alert('Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva clave.');
+          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+        } else {
+          showSuccess();
+        }
       } else {
-        Alert.alert('Código incorrecto', data.error || 'El código es incorrecto o ha vencido.');
+        setErrorMessage(data.error || 'El código es incorrecto o ha vencido.');
       }
     } catch (error) {
       clearTimeout(timeoutId);
-      Alert.alert('Error de conexión', 'No pudimos comunicarnos con el servidor. Revisa tu conexión a internet.');
+      setErrorMessage('No pudimos comunicarnos con el servidor. Revisa tu conexión a internet.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+    <AuthForm backgroundColor={theme.bg} contentStyle={styles.container}>
       <Text style={[styles.title, { color: theme.text }]}>Nueva Contraseña</Text>
       <Text style={[styles.subtitle, { color: theme.placeholder }]}>
         Ingresa el código de 6 dígitos que enviamos a {email}
@@ -74,23 +84,25 @@ export default function ResetPasswordScreen({ route, navigation }) {
         onChangeText={setToken}
       />
 
-      <TextInput 
+      <PasswordInput 
         style={[styles.input, { backgroundColor: theme.cardBg, borderColor: theme.border, color: theme.text }]}
         placeholder="Nueva Contraseña"
         placeholderTextColor={theme.placeholder}
-        secureTextEntry
+        iconColor={theme.placeholder}
         value={nuevaClave}
         onChangeText={setNuevaClave}
       />
 
-      <TouchableOpacity 
+      <AuthError message={errorMessage} />
+
+      <TouchableOpacity accessibilityRole="button" 
         style={[styles.button, { backgroundColor: theme.accent }]}
         onPress={handleReset}
         disabled={loading}
       >
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Actualizar Contraseña</Text>}
       </TouchableOpacity>
-    </View>
+    </AuthForm>
   );
 }
 
@@ -98,7 +110,7 @@ const darkTheme = { bg: '#0f172a', cardBg: 'rgba(30, 41, 59, 0.7)', border: 'rgb
 const lightTheme = { bg: '#f1f5f9', cardBg: 'rgba(255, 255, 255, 0.8)', border: 'rgba(0, 0, 0, 0.1)', text: '#0f172a', placeholder: '#64748b', accent: '#10b981' };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 30, justifyContent: 'center' },
+  container: { padding: 30, justifyContent: 'center' },
   title: { fontSize: 28, fontWeight: '800', textAlign: 'center', marginBottom: 10 },
   subtitle: { fontSize: 15, textAlign: 'center', marginBottom: 30, lineHeight: 22 },
   input: { height: 55, borderWidth: 1, borderRadius: 12, paddingHorizontal: 20, marginBottom: 20, fontSize: 16 },

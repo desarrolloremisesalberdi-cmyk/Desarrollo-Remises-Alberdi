@@ -1,5 +1,4 @@
-const { Pool } = require('pg');
-const pool = new Pool({ connectionString: 'postgresql://postgres.yujrdronijgsffyvwkey:Innovacion2026%21@aws-0-us-west-2.pooler.supabase.com:5432/postgres' });
+const pool = require('./config/db').createMaintenanceDatabase();
 async function setupDB() {
   try {
     // Add precio_km_extra if not exists

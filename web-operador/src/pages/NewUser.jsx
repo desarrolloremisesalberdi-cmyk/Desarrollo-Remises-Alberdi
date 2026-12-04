@@ -1,18 +1,13 @@
+import { apiFetch as authenticatedFetch } from '../session';
+import { API_URL } from '../config';
 import React, { useState } from 'react';
 import { UserPlus, Car, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-const PROD_API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
-const LOCAL_API_URL = 'http://localhost:3000';
-const isLocalHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname.startsWith('192.168.'));
-const API_BASE = isLocalHost ? LOCAL_API_URL : PROD_API_URL;
+const API_BASE = API_URL;
 
-async function apiFetch(path, options = {}) {
-  try {
-    const res = await fetch(`${API_BASE}${path}`, options);
-    if (res.ok) return res;
-  } catch (e) {}
-  return fetch(`${PROD_API_URL}${path}`, options);
+function apiFetch(path, options = {}) {
+  return authenticatedFetch(`${API_BASE}${path}`, options);
 }
 
 export default function NewUser() {

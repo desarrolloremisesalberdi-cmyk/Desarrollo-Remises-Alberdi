@@ -1,9 +1,6 @@
-const { Pool } = require('pg');
-require('dotenv').config();
-
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-});
+const { loadEnvironment, required } = require('./config/environment');
+const fixturePassword = required(loadEnvironment(), 'FIXTURE_DRIVER_PASSWORD');
+const pool = require('./config/db').createMaintenanceDatabase();
 
 // Coordenadas base en Casilda
 const CASILDA_LAT = -33.044167;
@@ -31,9 +28,9 @@ async function run() {
     
     let res = await pool.query("SELECT id FROM choferes WHERE dni = '31861718'");
     if (res.rows.length > 0) {
-      await pool.query("UPDATE choferes SET clave = '123456', estado = 'libre', lat = $1, lng = $2, is_online = true WHERE dni = '31861718'", [latPrincipal, lngPrincipal]);
+      await pool.query("UPDATE choferes SET clave = $3, estado = 'libre', lat = $1, lng = $2, is_online = true WHERE dni = '31861718'", [latPrincipal, lngPrincipal, fixturePassword]);
     } else {
-      await pool.query("INSERT INTO choferes (nombre, apellido, dni, clave, estado, numero_movil, lat, lng, is_online) VALUES ('Chofer', 'Principal', '31861718', '123456', 'libre', 1, $1, $2, true)", [latPrincipal, lngPrincipal]);
+      await pool.query("INSERT INTO choferes (nombre, apellido, dni, clave, estado, numero_movil, lat, lng, is_online) VALUES ('Chofer', 'Principal', '31861718', $3, 'libre', 1, $1, $2, true)", [latPrincipal, lngPrincipal, fixturePassword]);
     }
     console.log('Chofer principal (DNI 31861718) insertado/actualizado.');
 
@@ -50,7 +47,7 @@ async function run() {
       if (check.rows.length > 0) {
         await pool.query("UPDATE choferes SET estado = $1, lat = $2, lng = $3, is_online = $4 WHERE dni = $5", [estado, lat, lng, isOnline, dniMock]);
       } else {
-        await pool.query("INSERT INTO choferes (nombre, apellido, dni, clave, estado, numero_movil, lat, lng, is_online) VALUES ($1, $2, $3, '123456', $4, $5, $6, $7, $8)", [`Chofer`, `Prueba ${i}`, dniMock, estado, i, lat, lng, isOnline]);
+        await pool.query("INSERT INTO choferes (nombre, apellido, dni, clave, estado, numero_movil, lat, lng, is_online) VALUES ($1, $2, $3, $9, $4, $5, $6, $7, $8)", [`Chofer`, `Prueba ${i}`, dniMock, estado, i, lat, lng, isOnline, fixturePassword]);
       }
     }
     

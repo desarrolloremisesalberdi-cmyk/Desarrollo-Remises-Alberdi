@@ -1,9 +1,23 @@
 node_modules/
 .env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.p8
+*.key
+*.pem
+credentials.json
 .expo/
 dist/
 build/
 *.log
+*.secret
+*.dump
+*.apk
+*.aab
+/VERSION_ONLINE/
 .DS_Store
 
 SUBIR_CAMBIOS_GIT.bat

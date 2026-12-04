@@ -1,0 +1,30 @@
+const { apiOrigin } = require('./src/validateEnvironment');
+
+module.exports = ({ config }) => {
+  const mode = process.env.EXPO_PUBLIC_ALBERDI_ENV;
+  if (process.env.ALBERDI_ANDROID_LAB === 'true') {
+    if (mode !== 'test' || process.env.EXPO_PUBLIC_ALBERDI_API_URL !== 'http://127.0.0.1:3000' ||
+        process.env.EXPO_PUBLIC_ALBERDI_ALLOW_PRODUCTION !== 'false') {
+      throw new Error('El perfil Android de laboratorio requiere el backend local y producción desactivada');
+    }
+    config = {
+      ...config,
+      name: config.name + ' (Lab)',
+      android: { ...config.android, package: config.android.package + '.laboratorio', versionCode: 2 },
+    };
+  }
+  apiOrigin(mode, process.env.EXPO_PUBLIC_ALBERDI_API_URL, process.env.EXPO_PUBLIC_ALBERDI_ALLOW_PRODUCTION, false);
+  const androidKey = process.env.ALBERDI_GOOGLE_MAPS_ANDROID_API_KEY;
+  const clientKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+  if (mode === 'production' && (!androidKey || androidKey === 'replace-me' || !clientKey || clientKey === 'replace-me')) {
+    throw new Error('Configurá las claves de mapas para la compilación de producción');
+  }
+  const mapsKey = androidKey === 'replace-me' ? '' : androidKey;
+  if (!mapsKey) return config;
+  return {
+    ...config,
+    android: { ...config.android, config: { ...config.android.config, googleMaps: { apiKey: mapsKey } } },
+    plugins: config.plugins.map(plugin => Array.isArray(plugin) && plugin[0] === 'react-native-maps'
+      ? [plugin[0], { ...plugin[1], androidGoogleMapsApiKey: mapsKey }] : plugin)
+  };
+};

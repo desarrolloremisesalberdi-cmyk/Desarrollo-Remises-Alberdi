@@ -1,0 +1,31 @@
+{
+  "pasajeros": [
+    { "ref": "PAS-001", "nombre": "Pasajero", "apellido": "Prueba Urbana", "dni": "00000001", "email": "pasajero-urbano@example.test", "telefono": "0000000001", "es_jubilado": false },
+    { "ref": "PAS-002", "nombre": "Pasajera", "apellido": "Prueba Jubilada", "dni": "00000002", "email": "pasajera-jubilada@example.test", "telefono": "0000000002", "es_jubilado": true }
+  ],
+  "operadores": [
+    { "ref": "OPE-001", "nombre": "Operador de pruebas", "email": "despacho@example.test", "rol_previsto": "operador" },
+    { "ref": "OPE-002", "nombre": "Administrador de pruebas", "email": "administracion@example.test", "rol_previsto": "administrador" }
+  ],
+  "vehiculos": [
+    { "ref": "VEH-001", "vehiculo_modelo": "Modelo Sintético A", "vehiculo_patente": "PRUEBA-001", "vehiculo_color": "Blanco", "numero_movil": 901 },
+    { "ref": "VEH-002", "vehiculo_modelo": "Modelo Sintético B", "vehiculo_patente": "PRUEBA-002", "vehiculo_color": "Negro", "numero_movil": 902 },
+    { "ref": "VEH-003", "vehiculo_modelo": "Modelo Sintético C", "vehiculo_patente": "PRUEBA-003", "vehiculo_color": "Gris", "numero_movil": 903 }
+  ],
+  "choferes": [
+    { "ref": "CHO-001", "vehiculo_ref": "VEH-001", "nombre": "Chofer", "apellido": "Prueba Disponible", "dni": "00000011", "email": "chofer-disponible@example.test", "estado": "libre", "is_online": true, "suspendido": false, "lat": -33.044, "lng": -61.168 },
+    { "ref": "CHO-002", "vehiculo_ref": "VEH-002", "nombre": "Chofer", "apellido": "Prueba en Viaje", "dni": "00000012", "email": "chofer-viaje@example.test", "estado": "ocupado", "is_online": true, "suspendido": false, "lat": -33.047, "lng": -61.17 },
+    { "ref": "CHO-003", "vehiculo_ref": "VEH-003", "nombre": "Chofer", "apellido": "Prueba Suspendida", "dni": "00000013", "email": "chofer-suspendido@example.test", "estado": "inactivo", "is_online": false, "suspendido": true }
+  ],
+  "tarifas": [
+    { "ref": "TAR-001", "bajada_bandera_diurna": 1000, "precio_100m_diurna": 100, "bajada_bandera_jubilados": 800, "precio_100m_jubilados": 80, "bajada_bandera_nocturna": 1200, "precio_100m_nocturna": 120, "precio_espera_hora": 6000, "precio_km_extra": 900, "porcentaje_comision_agencia": 15 }
+  ],
+  "destinos_fijos": [
+    { "ref": "DES-001", "nombre_destino": "Parada de prueba interurbana", "precio_fijo": 5000 }
+  ],
+  "viajes": [
+    { "ref": "VIA-001", "pasajero_ref": "PAS-001", "chofer_ref": "CHO-001", "estado": "finalizado", "metodo_pago": "efectivo", "origen_lat": -33.044, "origen_lng": -61.168, "destino_lat": -33.048, "destino_lng": -61.17, "distancia_km": 1.2, "espera_minutos": 3, "costo_espera": 300, "monto_calculado": 2500, "comision_admin": 375 },
+    { "ref": "VIA-002", "pasajero_ref": "PAS-002", "chofer_ref": "CHO-002", "estado": "en_viaje", "metodo_pago": "efectivo", "origen_lat": -33.045, "origen_lng": -61.17, "destino_lat": -33.047, "destino_lng": -61.171, "espera_minutos": 0 },
+    { "ref": "VIA-003", "pasajero_ref": "PAS-001", "chofer_ref": null, "destino_fijo_ref": "DES-001", "estado": "solicitado", "metodo_pago": "efectivo", "origen_lat": -33.044, "origen_lng": -61.168, "destino_lat": -33.15, "destino_lng": -61.2, "costo_fijo": 5000, "es_fuera_de_casilda": true }
+  ]
+}

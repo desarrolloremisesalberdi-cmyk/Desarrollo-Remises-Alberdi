@@ -1,4 +1,4 @@
-const db = require('./backend/config/db');
+const db = require('./backend/config/db').createMaintenanceDatabase();
 
 async function migrate() {
   try {

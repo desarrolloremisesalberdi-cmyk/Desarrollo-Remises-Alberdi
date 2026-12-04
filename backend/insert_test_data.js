@@ -1,10 +1,6 @@
-const { Pool } = require('pg');
-require('dotenv').config();
-
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
-});
+const { loadEnvironment, required } = require('./config/environment');
+const fixturePassword = required(loadEnvironment(), 'FIXTURE_DRIVER_PASSWORD');
+const pool = require('./config/db').createMaintenanceDatabase();
 
 async function insertTestData() {
   try {
@@ -20,9 +16,9 @@ async function insertTestData() {
     // Insert Driver
     await pool.query(`
       INSERT INTO choferes (id, nombre, apellido, dni, clave, vehiculo_modelo, vehiculo_patente)
-      VALUES ('22222222-2222-2222-2222-222222222222', 'Prueba', 'Chofer', '31861718', '123456', 'Toyota Corolla', 'AB123CD')
+      VALUES ('22222222-2222-2222-2222-222222222222', 'Prueba', 'Chofer', '31861718', $1, 'Toyota Corolla', 'AB123CD')
       ON CONFLICT DO NOTHING;
-    `);
+    `, [fixturePassword]);
 
     console.log('Test data inserted successfully.');
   } catch (err) {

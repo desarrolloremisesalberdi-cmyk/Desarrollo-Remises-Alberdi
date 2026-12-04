@@ -1,113 +1,53 @@
-require('dotenv').config();
+const { loadEnvironment, deployment, serverConfig } = require('./config/environment');
+const env = loadEnvironment();
+const mode = deployment(env);
+const config = serverConfig(env, mode);
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
-const db = require('./config/db'); // Esto inicia la conexión a DB
+const pool = require('./config/db').createDatabase(env, mode);
+const { db, transactional, afterCommit } = require('./trip-transactions').tripTransactions(pool);
 const bcrypt = require('bcrypt');
 const nodemailer = require('nodemailer');
-const { createClient } = require('@supabase/supabase-js');
-
-// Configuración de Supabase
-const supabaseUrl = process.env.SUPABASE_URL || '';
-const supabaseKey = process.env.SUPABASE_ANON_KEY || '';
-let supabase = null;
-if (supabaseUrl && supabaseKey) {
-  supabase = createClient(supabaseUrl, supabaseKey);
-} else {
-  console.warn("⚠️ SUPABASE_URL o SUPABASE_ANON_KEY no están definidos. La subida de imágenes fallará.");
-}
-
-// Migración automática para sistema de calificaciones de 5 estrellas
-async function initCalificacionesTable() {
-  try {
-    await db.query(`
-      DO $$ 
-      BEGIN 
-        -- Columnas en tabla viajes
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN calificacion INT;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN calificacion_comentario TEXT;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN calificacion_etiquetas TEXT;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN calificacion_fecha TIMESTAMP WITH TIME ZONE;
-        EXCEPTION WHEN duplicate_column THEN END;
-
-        -- Columnas en tabla choferes
-        BEGIN
-          ALTER TABLE choferes ADD COLUMN calificacion_promedio DECIMAL(3,2) DEFAULT 5.0;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE choferes ADD COLUMN total_calificaciones INT DEFAULT 0;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE choferes ADD COLUMN carnet_foto_url TEXT;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE choferes ADD COLUMN tipo_chofer VARCHAR(50) DEFAULT 'Titular';
-        EXCEPTION WHEN duplicate_column THEN END;
-
-        -- Tabla dedicada de calificaciones
-        CREATE TABLE IF NOT EXISTS calificaciones (
-          id SERIAL PRIMARY KEY,
-          viaje_id TEXT,
-          chofer_id TEXT,
-          usuario_id TEXT,
-          estrellas INT NOT NULL CHECK (estrellas >= 1 AND estrellas <= 5),
-          comentario TEXT,
-          etiquetas TEXT,
-          created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-        );
-
-        -- Columnas para comprobante de pago anticipado y método de pago
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN comprobante_url TEXT;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN comprobante_estado VARCHAR(20) DEFAULT NULL;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN metodo_pago VARCHAR(50) DEFAULT 'efectivo';
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN es_fuera_de_casilda BOOLEAN DEFAULT FALSE;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE viajes ADD COLUMN origen_direccion TEXT;
-        EXCEPTION WHEN duplicate_column THEN END;
-        BEGIN
-          ALTER TABLE choferes ADD COLUMN ultima_conexion TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now());
-        EXCEPTION WHEN duplicate_column THEN END;
-      END $$;
-    `);
-    console.log('✅ Tablas y columnas de calificación verificadas correctamente');
-  } catch (err) {
-    console.warn('Nota en verificación de calificaciones:', err.message);
-  }
-}
-initCalificacionesTable();
-
-// Configuración de Correo
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER || 'desarrolloremisesalberdi@gmail.com',
-    pass: process.env.EMAIL_PASS || ''
-  },
+const transporter = config.mail ? nodemailer.createTransport({
+  ...config.mail,
   connectionTimeout: 5000,
   greetingTimeout: 5000,
   socketTimeout: 5000
-});
+}) : null;
+
+function logBackendError(context, error) {
+  const code = error?.code;
+  const safeCode = typeof code === 'string' && /^[0-9][A-Z0-9]{4}$/.test(code) ? code : undefined;
+  console.error(context, safeCode || 'ERROR');
+}
 
 // Utils
-const activeRideTimeouts = {};
+let recoverySchema;
+function hasRecoverySchema() {
+  recoverySchema ??= db.query("SELECT count(*) = 3 AS ready FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'viajes' AND column_name IN ('destino_direccion','espera_iniciada_en')) OR (table_name = 'choferes' AND column_name = 'gps_actualizado_en'))")
+    .then(({ rows }) => rows[0].ready)
+    .catch(error => { recoverySchema = undefined; throw error; });
+  return recoverySchema;
+}
 
-function calculateDistance(lat1, lon1, lat2, lon2) {
+const activeStates = ['solicitado', 'en_camino', 'en_viaje', 'en_curso'];
+const { point: routePoint, createRouter, estimateFare } = require('./trip-routing');
+const findRoute = createRouter(env, mode);
+const { coverageConfig, withinCoverage, validCoverage } = require('./coverage');
+const { quoteLifetime, quotesAvailable, issueQuote, quoteForRequest, acceptedQuote } = require('./trip-quotes');
+const quoteSeconds = quoteLifetime(env.ALBERDI_QUOTE_TTL_SECONDS);
+
+async function verifiedFixedDestination(id) {
+  const { rows: [fixed] } = await db.query(
+    "SELECT f.precio_fijo,to_jsonb(f)->>'lat' AS lat,to_jsonb(f)->>'lng' AS lng FROM destinos_fijos f WHERE id=$1", [id]);
+  if (!fixed || fixed.lat == null || fixed.lng == null) return null;
+  const destination = routePoint({ lat: Number(fixed.lat), lng: Number(fixed.lng) });
+  return destination && { destination, price: fixed.precio_fijo };
+}
+
+function calculateDistance(lat1, lon1, lat2, lon2, factor = 1.3) {
   const R = 6371; // Radio de la Tierra en km
   const dLat = (lat2 - lat1) * Math.PI / 180;
   const dLon = (lon2 - lon1) * Math.PI / 180;
@@ -115,7 +55,7 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
             Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
             Math.sin(dLon/2) * Math.sin(dLon/2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-  return R * c * 1.3; // Factor 1.3 para aproximar a distancia real por calles
+  return R * c * factor; // El factor histórico se conserva en el cierre y la asignación.
 }
 
 function getTarifaType() {
@@ -150,10 +90,121 @@ const io = new Server(server, {
   }
 });
 
+const { createSessions, bearerToken, tokenDigest } = require('./session-store');
+const { createTrackingLinks } = require('./tracking-links');
+const { installSecurityApi } = require('./security-api');
+const sessions = createSessions(db, digest => {
+  io.in('sesion:' + digest).disconnectSockets(true);
+  io.of('/seguridad').in('sesion:' + digest).disconnectSockets(true);
+});
+installSecurityApi(app, { db, bcrypt, sessions, links: createTrackingLinks(db, findRoute) });
+const pushDevices = mode === 'test' && env.ALBERDI_PUSH_KEY &&
+  require('./push-device-store').createPushDeviceStore(db, env.ALBERDI_PUSH_KEY);
+const simulatedPush = mode === 'test' && require('./push-notifications').createSimulatedPush({
+  db, store: pushDevices, resolveDigest: sessions.resolveDigest, provider: { async send() {} },
+});
+if (simulatedPush) {
+  const participant = sessions.requireRole('chofer', 'pasajero');
+  app.post('/api/push/simulado/vincular', participant, async (req, res) => {
+    const device = req.body?.dispositivo;
+    if (!validId(device)) return res.status(400).json({ success: false });
+    const digest = tokenDigest(bearerToken(req));
+    const linked = pushDevices ? await pushDevices.register(req.identity, digest, device, device, 'simulado')
+      : simulatedPush.register(req.identity, digest, device);
+    if (!linked) return res.status(400).json({ success: false });
+    res.status(204).end();
+  });
+  app.post('/api/push/simulado/desvincular', participant, async (req, res) => {
+    const device = req.body?.dispositivo;
+    if (!validId(device)) return res.status(404).json({ success: false });
+    const digest = tokenDigest(bearerToken(req));
+    const removed = pushDevices ? await pushDevices.unlink(req.identity, digest, device, 'simulado')
+      : simulatedPush.unlink(req.identity, digest, device);
+    if (!removed) return res.status(404).json({ success: false });
+    res.status(204).end();
+  });
+}
+io.of('/seguridad').use(sessions.authenticateSocket);
+io.use(sessions.authenticateSocket);
+const { installOperationalAccess, validId, withoutReceipt } = require('./operational-access');
+installOperationalAccess(app, { db, sessions });
+require('./advertisements').installAdvertisements(app, db, validId);
+
+const { resolve: resolvePath } = require('node:path');
+const { createPrivateAttachments, localAttachmentStore, documentFields } = require('./private-attachments');
+const attachments = createPrivateAttachments({
+  db,
+  store: mode === 'test' && localAttachmentStore(resolvePath(__dirname, '../.env.pg-local/private-attachments')),
+});
+
+app.get('/api/choferes/:id/documentos', async (req, res) => {
+  if (!validId(req.params.id)) return res.status(404).json({ success: false });
+  const { rows } = await db.query(
+    'SELECT dni_foto_url, carnet_foto_url, vehiculo_foto_url FROM choferes WHERE id = $1', [req.params.id]
+  );
+  if (!rows[0]) return res.status(404).json({ success: false });
+  const accesos = Object.fromEntries(documentFields.map(field =>
+    [field, attachments.grant(req, 'chofer', req.params.id, field, rows[0][field])]));
+  res.json({ success: true, accesos });
+});
+
+app.get('/api/viajes/:id/comprobante', async (req, res) => {
+  const { rows } = await db.query('SELECT comprobante_url FROM viajes WHERE id = $1', [req.params.id]);
+  if (!rows[0]?.comprobante_url) return res.status(404).json({ success: false });
+  res.json({ success: true, acceso: attachments.grant(req, 'viaje', req.params.id, null, rows[0].comprobante_url) });
+});
+
+app.post('/api/adjuntos/leer', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const dataUrl = await attachments.read(req, req.body?.acceso);
+  if (!dataUrl) return res.status(404).json({ success: false, error: 'Adjunto no disponible' });
+  res.json({ success: true, dataUrl });
+});
+
+const room = (role, id) => role + ':' + id;
+const tripEvents = new Set(['ride_accepted','ride_started','ride_finished','ride_cancelled','driver_arrived',
+  'ride_driver_timeout','ride_driver_rejected','comprobante_recibido','comprobante_validado','toggle_espera']);
+function emitOperational(event, data) {
+  afterCommit(() => deliverOperational(event, data));
+}
+
+function deliverOperational(event, data) {
+  simulatedPush && simulatedPush.notify(event, data.viaje_id || data.id)
+    .catch(error => logBackendError('Error en notificación simulada:', error));
+  if (data.viaje) data = { ...data, viaje: withoutReceipt(data.viaje) };
+  let target = io.to('equipo');
+  const driver = data.chofer_id || data.chofer?.id || data.chofer_destinado_id;
+  const passenger = data.pasajero_id || data.usuario_id;
+  if (event === 'new_ride_request') {
+    if (data.chofer_destinado_id) io.to(room('chofer', data.chofer_destinado_id)).emit(event, withoutReceipt(data));
+    return;
+  }
+  if (event === 'driver_status_changed' || event === 'driver_disconnected') {
+    const { dni, ...status } = data;
+    return (driver ? target.to(room('chofer', driver)) : target).emit(event, status);
+  }
+  if (driver) target = target.to(room('chofer', driver));
+  if (tripEvents.has(event) && passenger) target = target.to(room('pasajero', passenger));
+  target.emit(event, data);
+}
+async function publishLocation(data) {
+  io.to('equipo').emit('driver_location', data);
+  const result = await db.query(
+    "SELECT DISTINCT usuario_id FROM viajes WHERE chofer_id = $1 AND estado IN ('en_camino','en_viaje','en_curso')",
+    [data.chofer_id]
+  );
+  for (const { usuario_id } of result.rows) {
+    if (usuario_id) io.to(room('pasajero', usuario_id)).emit('driver_location',
+      { chofer_id: data.chofer_id, lat: data.lat, lng: data.lng, gps_actualizado_en: data.gps_actualizado_en });
+  }
+}
+
 // Rutas básicas (Servir Dashboard Temporal)
 const path = require('path');
 app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, '../index.html'));
+  const html = require('node:fs').readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  res.type('html').send(html.replace(/\{\{([A-Z_]+)\}\}/g, (_, name) =>
+    config.links[name].replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')));
 });
 
 // Proxy de Google Maps para evitar CORS en Web
@@ -164,7 +215,7 @@ app.use('/api/maps', async (req, res) => {
     const data = await response.json();
     res.json(data);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(502).json({ error: 'No se pudo consultar el proveedor de mapas' });
   }
 });
 
@@ -183,21 +234,20 @@ app.post('/api/users/register', async (req, res) => {
     const hashedPassword = await bcrypt.hash(clave, saltRounds);
 
     // 3. Guardar base64 directamente en PostgreSQL (bypass Supabase Storage)
-    let dni_foto_url = foto_base64 || null;
+    const dni_foto_url = await attachments.save(foto_base64);
 
     // 4. Guardar en Base de Datos
     const newUser = await db.query(
-      'INSERT INTO usuarios (nombre, apellido, dni, telefono, email, clave, dni_foto_url) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+      'INSERT INTO usuarios (nombre, apellido, dni, telefono, email, clave, dni_foto_url) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, nombre, apellido, dni, telefono, email, es_jubilado',
       [nombre, apellido, dni, telefono, email, hashedPassword, dni_foto_url]
     );
 
-    // No devolver el hash en la respuesta
     const user = newUser.rows[0];
-    delete user.clave;
 
     res.json({ success: true, user, message: 'Usuario registrado exitosamente.' });
   } catch (error) {
-    console.error('Error al registrar usuario:', error);
+    if (error.status === 400 || error.status === 503) return res.status(error.status).json({ success: false, error: error.message });
+    logBackendError('Error al registrar usuario:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor.' });
   }
 });
@@ -206,7 +256,10 @@ app.post('/api/users/register', async (req, res) => {
 app.post('/api/users/login', async (req, res) => {
   const { dni_o_email, clave } = req.body;
   try {
-    const result = await db.query('SELECT * FROM usuarios WHERE dni = $1 OR email = $1', [dni_o_email]);
+    const result = await db.query(
+      'SELECT id, nombre, apellido, dni, telefono, email, es_jubilado, clave FROM usuarios WHERE dni = $1 OR email = $1',
+      [dni_o_email]
+    );
     if (result.rows.length === 0) {
       return res.status(401).json({ success: false, error: 'Credenciales incorrectas.' });
     }
@@ -222,94 +275,29 @@ app.post('/api/users/login', async (req, res) => {
     }
 
     delete user.clave;
-    delete user.reset_token;
-    res.json({ success: true, user });
+    const session = await sessions.issue('pasajero', user.id);
+    res.set('Cache-Control', 'no-store').json({ success: true, user, session });
   } catch (error) {
-    console.error('Error en login:', error);
+    logBackendError('Error en login:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor.' });
   }
 });
 
 // Recuperar contraseña (Generar Token y enviar correo o fallback directo)
-app.post('/api/users/forgot-password', async (req, res) => {
-  const { email } = req.body;
-  if (!email || !email.trim()) {
-    return res.status(400).json({ success: false, error: 'Por favor ingresa tu correo electrónico.' });
-  }
-
-  const cleanEmail = email.trim().toLowerCase();
-  try {
-    const result = await db.query('SELECT id, nombre FROM usuarios WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
-    if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, error: 'No existe usuario registrado con ese correo.' });
-    }
-
-    const user = result.rows[0];
-    // Generar un token aleatorio de 6 dígitos
-    const resetToken = Math.floor(100000 + Math.random() * 900000).toString();
-    await db.query('UPDATE usuarios SET reset_token = $1 WHERE LOWER(email) = LOWER($2)', [resetToken, cleanEmail]);
-
-    // Intentar enviar correo solo si EMAIL_PASS está configurado
-    let emailEnviado = false;
-    if (process.env.EMAIL_PASS && process.env.EMAIL_PASS !== 'tu_contraseña_de_aplicacion') {
-      try {
-        const mailOptions = {
-          from: transporter.options.auth.user,
-          to: cleanEmail,
-          subject: 'Recuperación de Contraseña - Taxis Alberdi',
-          text: `Hola ${user.nombre}, tu código para restablecer la contraseña es: ${resetToken}. Ingrésalo en la aplicación para cambiar tu clave.`
-        };
-
-        const sendPromise = transporter.sendMail(mailOptions);
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout SMTP')), 4000));
-        await Promise.race([sendPromise, timeoutPromise]);
-        emailEnviado = true;
-      } catch (mailErr) {
-        console.warn('Aviso: Fallo el envío de correo SMTP, se usará entrega de código:', mailErr.message);
-      }
-    } else {
-      console.log(`[RECUPERACIÓN] Código para ${cleanEmail}: ${resetToken}`);
-    }
-
-    res.json({
-      success: true,
-      message: emailEnviado ? 'Se ha enviado un código a tu correo.' : 'Hemos generado tu código de recuperación.',
-      emailEnviado,
-      token: emailEnviado ? undefined : resetToken
-    });
-  } catch (error) {
-    console.error('Error en forgot-password:', error);
-    res.status(500).json({ success: false, error: 'Error interno al procesar la solicitud.' });
-  }
+const { installRecovery } = require('./password-recovery');
+const recoveryKey = /^[a-f0-9]{64}$/i.test(env.PASSWORD_RESET_KEY || '')
+  ? Buffer.from(env.PASSWORD_RESET_KEY, 'hex') : null;
+installRecovery(app, {
+  db, bcrypt, key: recoveryKey,
+  revokeSessions: id => sessions.revokeOwner('pasajero', id),
+  deliver: transporter && ((email, token) => transporter.sendMail({
+    from: transporter.options.auth.user,
+    to: email,
+    subject: 'Recuperación de contraseña - Taxis Alberdi',
+    text: 'Tu código de recuperación es: ' + token
+  }))
 });
 
-// Restablecer contraseña con Token
-app.post('/api/users/reset-password', async (req, res) => {
-  const { email, token, nueva_clave } = req.body;
-  if (!email || !token || !nueva_clave) {
-    return res.status(400).json({ success: false, error: 'Todos los campos son requeridos.' });
-  }
-
-  const cleanEmail = email.trim().toLowerCase();
-  const cleanToken = token.trim();
-  try {
-    const result = await db.query('SELECT id FROM usuarios WHERE LOWER(email) = LOWER($1) AND reset_token = $2', [cleanEmail, cleanToken]);
-    if (result.rows.length === 0) {
-      return res.status(400).json({ success: false, error: 'Código incorrecto o vencido.' });
-    }
-
-    const saltRounds = 10;
-    const hashedPassword = await bcrypt.hash(nueva_clave, saltRounds);
-    
-    await db.query('UPDATE usuarios SET clave = $1, reset_token = NULL WHERE LOWER(email) = LOWER($2)', [hashedPassword, cleanEmail]);
-    res.json({ success: true, message: 'Contraseña actualizada correctamente.' });
-  } catch (error) {
-    console.error('Error restableciendo clave:', error);
-    res.status(500).json({ success: false, error: 'Error interno del servidor.' });
-  }
-});
-
-// Choferes cercanos para selección del pasajero
 app.get('/api/choferes/cercanos', async (req, res) => {
   const { lat, lng, limit = 5 } = req.query;
   try {
@@ -340,7 +328,7 @@ app.get('/api/choferes/cercanos', async (req, res) => {
 
     res.json({ success: true, choferes: topChoferes });
   } catch (error) {
-    console.error('Error al obtener choferes cercanos:', error);
+    logBackendError('Error al obtener choferes cercanos:', error);
     res.status(500).json({ success: false, error: 'Error al obtener choferes cercanos' });
   }
 });
@@ -373,13 +361,13 @@ async function resolverDireccionDesdeCoords(lat, lng) {
       }
     }
   } catch (err) {
-    console.error('Error al resolver dirección inversa en backend:', err.message);
+    logBackendError('Error al resolver dirección inversa en backend:', err);
   }
   return null;
 }
 
 // Solicitar un viaje
-app.post('/api/viajes/request', async (req, res) => {
+app.post('/api/viajes/request', transactional(async (req, res) => {
   let { 
     usuario_id, origen_lat, origen_lng, destino_lat, destino_lng, 
     destino_fijo_id, costo_fijo, chofer_destinado_id,
@@ -396,15 +384,69 @@ app.post('/api/viajes/request', async (req, res) => {
         origen_direccion = 'Ubicación seleccionada en Casilda';
       }
     }
+    const requestKey = req.body.solicitud_clave ?? null;
+    if (requestKey !== null && !validId(requestKey)) return res.status(400).json({ success: false });
+    await db.query('SELECT id FROM usuarios WHERE id = $1 FOR UPDATE', [usuario_id]);
+    const prior = await db.query(
+      "SELECT * FROM viajes WHERE usuario_id = $1 AND (($2::uuid IS NOT NULL AND solicitud_clave = $2) OR (estado = ANY($3) AND (estado <> 'solicitado' OR oferta_vence_en > clock_timestamp()))) ORDER BY (solicitud_clave IS NOT DISTINCT FROM $2::uuid) DESC, created_at DESC LIMIT 1",
+      [usuario_id, requestKey, activeStates]
+    );
+    if (prior.rowCount) return res.json({ success: true, viaje: prior.rows[0], reutilizado: true });
+    const coverage = await coverageConfig(db);
+    const origin = routePoint({ lat: origen_lat == null ? -33.044167 : Number(origen_lat), lng: origen_lng == null ? -61.168056 : Number(origen_lng) });
+    const destination = destino_lat == null && destino_lng == null ? null : routePoint({
+      lat: destino_lat == null ? NaN : Number(destino_lat), lng: destino_lng == null ? NaN : Number(destino_lng),
+    });
+    if (destino_fijo_id) {
+      const fixed = await verifiedFixedDestination(destino_fijo_id);
+      if (!fixed || !destination || fixed.destination.lat !== destination.lat || fixed.destination.lng !== destination.lng) {
+        return res.status(422).json({ success: false, error: 'Este destino fijo necesita coordenadas verificadas en el catálogo.' });
+      }
+    }
+    if (!origin || !withinCoverage(origin, coverage) ||
+        ((destino_lat != null || destino_lng != null) && (!destination || !withinCoverage(destination, coverage)))) {
+      return res.status(422).json({ success: false, error: 'El origen y el destino con coordenadas deben estar dentro de la cobertura.' });
+    }
+    const quoteId = req.body.cotizacion_id ?? null;
+    if (quoteId !== null) {
+      const quote = validId(quoteId) && await quotesAvailable(db)
+        ? await quoteForRequest(db, quoteId, usuario_id, origin, destination, destino_fijo_id ? Number(destino_fijo_id) : null)
+        : null;
+      if (!quote) return res.status(409).json({ success: false, error: 'La cotización ya no coincide o venció. Volvé a calcularla.' });
+      costo_fijo = quote.fixedPrice;
+    }
+    const candidate = validId(chofer_destinado_id) ? chofer_destinado_id : null;
+    if (chofer_destinado_id && !candidate) return res.status(400).json({ success: false, error: 'Móvil inválido' });
+    const eligible = await db.query(
+      "SELECT id FROM choferes WHERE ($1::uuid IS NULL OR id = $1) AND is_online AND estado = 'libre' AND suspendido IS NOT TRUE AND NOT EXISTS (SELECT 1 FROM viajes v WHERE v.chofer_id = choferes.id AND v.estado IN ('en_camino','en_viaje','en_curso')) ORDER BY ultima_conexion DESC NULLS LAST LIMIT 1 FOR UPDATE",
+      [candidate]
+    );
+    chofer_destinado_id = eligible.rows[0]?.id;
+    if (!chofer_destinado_id) return res.status(409).json({ success: false, error: 'No hay móvil disponible' });
     const newViaje = await db.query(
-      'INSERT INTO viajes (usuario_id, origen_lat, origen_lng, destino_lat, destino_lng, destino_fijo_id, costo_fijo, estado, hora_inicio, metodo_pago, es_fuera_de_casilda, origen_direccion) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10, $11) RETURNING *',
+      'INSERT INTO viajes (usuario_id, origen_lat, origen_lng, destino_lat, destino_lng, destino_fijo_id, costo_fijo, estado, hora_inicio, metodo_pago, es_fuera_de_casilda, origen_direccion, oferta_chofer_id, oferta_vence_en, solicitud_clave) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10, $11, $12, clock_timestamp() + interval \'60 seconds\', $13) RETURNING *',
       [
-        usuario_id, origen_lat || -33.044167, origen_lng || -61.168056, destino_lat, destino_lng, 
+        usuario_id, origin.lat, origin.lng, destination?.lat ?? null, destination?.lng ?? null,
         destino_fijo_id || null, costo_fijo || null, 'solicitado',
-        metodo_pago || 'efectivo', es_fuera_de_casilda || false, origen_direccion || ''
+        metodo_pago || 'efectivo', es_fuera_de_casilda || false, origen_direccion || '', chofer_destinado_id, requestKey
       ]
     );
-    const viaje = newViaje.rows[0];
+    let viaje = newViaje.rows[0];
+    if (quoteId !== null) {
+      const linked = await db.query('UPDATE viajes SET cotizacion_id = $1 WHERE id = $2 RETURNING *', [quoteId, viaje.id]);
+      viaje = linked.rows[0];
+    }
+    if (await hasRecoverySchema()) {
+      let destination = typeof req.body.destino_direccion === 'string' ? req.body.destino_direccion.trim().slice(0, 500) : '';
+      if (!destination && destino_fijo_id) {
+        const fixed = await db.query('SELECT nombre_destino FROM destinos_fijos WHERE id = $1', [destino_fijo_id]);
+        destination = fixed.rows[0]?.nombre_destino || '';
+      }
+      if (destination) {
+        const saved = await db.query('UPDATE viajes SET destino_direccion = $1 WHERE id = $2 RETURNING *', [destination, viaje.id]);
+        viaje = saved.rows[0];
+      }
+    }
     
     // Asegurar compatibilidad
     viaje.metodo_pago = metodo_pago || 'efectivo';
@@ -412,11 +454,10 @@ app.post('/api/viajes/request', async (req, res) => {
     viaje.origen_direccion = origen_direccion || '';
 
     // Obtener información del usuario para saber si es jubilado
-    const user = await db.query('SELECT es_jubilado, nombre, apellido, dni FROM usuarios WHERE id = $1', [usuario_id]);
+    const user = await db.query('SELECT es_jubilado, nombre, apellido FROM usuarios WHERE id = $1', [usuario_id]);
     if (user.rows.length > 0) {
       viaje.es_jubilado = user.rows[0].es_jubilado;
       viaje.pasajero_nombre = `${user.rows[0].nombre} ${user.rows[0].apellido}`;
-      viaje.pasajero_dni = user.rows[0].dni;
     }
 
     if (chofer_destinado_id) {
@@ -427,64 +468,46 @@ app.post('/api/viajes/request', async (req, res) => {
         viaje.chofer_destinado_nombre = `${choferQuery.rows[0].nombre} ${choferQuery.rows[0].apellido}`;
       }
 
-      // Timeout de 60 segundos (1 minuto) si el chofer seleccionado no responde
-      activeRideTimeouts[viaje.id] = setTimeout(async () => {
-        try {
-          const checkViaje = await db.query('SELECT estado FROM viajes WHERE id = $1', [viaje.id]);
-          if (checkViaje.rows.length > 0 && checkViaje.rows[0].estado === 'solicitado') {
-            io.emit('ride_driver_timeout', {
-              viaje_id: viaje.id,
-              pasajero_id: viaje.usuario_id,
-              chofer_id: chofer_destinado_id,
-              numero_movil: viaje.chofer_destinado_movil || 'N/A',
-              nombre_chofer: viaje.chofer_destinado_nombre || 'El chofer'
-            });
-          }
-        } catch (e) {
-          console.error('Error en timeout de chofer:', e);
-        } finally {
-          delete activeRideTimeouts[viaje.id];
-        }
-      }, 60000);
     }
     
     // Emitir a todos los choferes conectados que hay un nuevo viaje
-    io.emit('new_ride_request', viaje);
+    emitOperational('new_ride_request', viaje);
     
-    res.json({ success: true, viaje });
+    const { pasajero_nombre, ...publicTrip } = viaje;
+    res.json({ success: true, viaje: publicTrip });
   } catch (error) {
-    console.error('Error al solicitar viaje:', error);
+    logBackendError('Error al solicitar viaje:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
-});
+}, false));
 
 // Subir comprobante de pago anticipado (Pasajero)
-app.post('/api/viajes/comprobante', async (req, res) => {
+app.post('/api/viajes/comprobante', transactional(async (req, res) => {
   const { viaje_id, comprobante_base64, pasajero_id } = req.body;
   try {
     const result = await db.query(
       "UPDATE viajes SET comprobante_url = $1, comprobante_estado = 'enviado' WHERE id = $2 RETURNING *",
-      [comprobante_base64, viaje_id]
+      [await attachments.save(comprobante_base64), viaje_id]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
     }
     const viaje = result.rows[0];
-    io.emit('comprobante_recibido', {
+    emitOperational('comprobante_recibido', {
       viaje_id: viaje.id,
-      comprobante_url: comprobante_base64,
       pasajero_id: viaje.usuario_id,
       chofer_id: viaje.chofer_id
     });
-    res.json({ success: true, viaje });
+    res.json({ success: true, viaje: { id: viaje.id, comprobante_estado: viaje.comprobante_estado } });
   } catch (error) {
-    console.error('Error al subir comprobante:', error);
+    if (error.status === 400 || error.status === 503) return res.status(error.status).json({ success: false, error: error.message });
+    logBackendError('Error al subir comprobante:', error);
     res.status(500).json({ success: false, error: 'Error al subir comprobante' });
   }
-});
+}));
 
 // Validar comprobante de pago (Chofer)
-app.post('/api/viajes/validar-comprobante', async (req, res) => {
+app.post('/api/viajes/validar-comprobante', transactional(async (req, res) => {
   const { viaje_id, chofer_id, estado } = req.body; // 'aprobado' | 'rechazado'
   try {
     const result = await db.query(
@@ -495,7 +518,7 @@ app.post('/api/viajes/validar-comprobante', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
     }
     const viaje = result.rows[0];
-    io.emit('comprobante_validado', {
+    emitOperational('comprobante_validado', {
       viaje_id: viaje.id,
       pasajero_id: viaje.usuario_id,
       chofer_id: chofer_id,
@@ -503,27 +526,24 @@ app.post('/api/viajes/validar-comprobante', async (req, res) => {
     });
     res.json({ success: true, viaje });
   } catch (error) {
-    console.error('Error al validar comprobante:', error);
+    logBackendError('Error al validar comprobante:', error);
     res.status(500).json({ success: false, error: 'Error al validar comprobante' });
   }
-});
+}));
 
 // Chofer rechaza viaje asignado
-app.post('/api/viajes/reject', async (req, res) => {
+app.post('/api/viajes/reject', transactional(async (req, res) => {
   const { viaje_id, chofer_id } = req.body;
   try {
-    if (activeRideTimeouts[viaje_id]) {
-      clearTimeout(activeRideTimeouts[viaje_id]);
-      delete activeRideTimeouts[viaje_id];
-    }
-    const viajeRes = await db.query('SELECT usuario_id FROM viajes WHERE id = $1', [viaje_id]);
+    const viajeRes = await db.query("UPDATE viajes SET oferta_chofer_id = NULL, oferta_vence_en = now() WHERE id = $1 AND oferta_chofer_id = $2 AND estado = 'solicitado' AND oferta_vence_en > clock_timestamp() RETURNING usuario_id", [viaje_id, chofer_id]);
+    if (!viajeRes.rowCount) return res.status(409).json({ success: false, error: 'Oferta no disponible' });
     const choferRes = await db.query('SELECT nombre, apellido, numero_movil FROM choferes WHERE id = $1', [chofer_id]);
     
     const movil = choferRes.rows.length > 0 ? choferRes.rows[0].numero_movil : 'N/A';
     const nombre = choferRes.rows.length > 0 ? `${choferRes.rows[0].nombre} ${choferRes.rows[0].apellido}` : 'El chofer';
     const pasajero_id = viajeRes.rows.length > 0 ? viajeRes.rows[0].usuario_id : null;
 
-    io.emit('ride_driver_rejected', {
+    emitOperational('ride_driver_rejected', {
       viaje_id,
       pasajero_id,
       chofer_id,
@@ -533,10 +553,10 @@ app.post('/api/viajes/reject', async (req, res) => {
 
     res.json({ success: true });
   } catch (error) {
-    console.error('Error al rechazar viaje:', error);
+    logBackendError('Error al rechazar viaje:', error);
     res.status(500).json({ success: false, error: 'Error interno al rechazar' });
   }
-});
+}));
 
 // Cambiar estado de chofer (Operador: Libre / Ocupado por Viaje Telefónico)
 app.post('/api/choferes/set-status', async (req, res) => {
@@ -544,8 +564,8 @@ app.post('/api/choferes/set-status', async (req, res) => {
   try {
     const isOnline = estado === 'libre' || estado === 'ocupado';
     const result = await db.query(
-      'UPDATE choferes SET estado = $1, is_online = $2, ultima_conexion = NOW() WHERE id = $3 OR dni = $4 RETURNING *',
-      [estado, isOnline, chofer_id, chofer_id]
+      'UPDATE choferes SET estado = $1, is_online = $2, ultima_conexion = NOW() WHERE id = $3 RETURNING id, dni, numero_movil, estado, is_online',
+      [estado, isOnline, chofer_id]
     );
 
     if (result.rows.length === 0) {
@@ -555,7 +575,7 @@ app.post('/api/choferes/set-status', async (req, res) => {
     const chofer = result.rows[0];
 
     // Emitir a todos en tiempo real
-    io.emit('driver_status_changed', {
+    emitOperational('driver_status_changed', {
       chofer_id: chofer.id,
       dni: chofer.dni,
       estado: estado,
@@ -565,12 +585,12 @@ app.post('/api/choferes/set-status', async (req, res) => {
     });
 
     if (!isOnline) {
-      io.emit('driver_disconnected', { chofer_id: chofer.id });
+      emitOperational('driver_disconnected', { chofer_id: chofer.id });
     }
 
     res.json({ success: true, chofer });
   } catch (error) {
-    console.error('Error al cambiar estado de chofer:', error);
+    logBackendError('Error al cambiar estado de chofer:', error);
     res.status(500).json({ success: false, error: 'Error del servidor' });
   }
 });
@@ -581,7 +601,7 @@ app.get('/api/destinos_fijos', async (req, res) => {
     const result = await db.query('SELECT * FROM destinos_fijos ORDER BY nombre_destino ASC');
     res.json({ success: true, destinos: result.rows });
   } catch (error) {
-    console.error('Error al obtener destinos fijos:', error);
+    logBackendError('Error al obtener destinos fijos:', error);
     res.status(500).json({ success: false, error: 'Error al obtener destinos' });
   }
 });
@@ -595,7 +615,7 @@ app.post('/api/destinos_fijos', async (req, res) => {
     );
     res.json({ success: true, destino: result.rows[0] });
   } catch (error) {
-    console.error('Error al agregar destino fijo:', error);
+    logBackendError('Error al agregar destino fijo:', error);
     res.status(500).json({ success: false, error: 'Error al agregar destino' });
   }
 });
@@ -610,7 +630,7 @@ app.put('/api/destinos_fijos/:id', async (req, res) => {
     );
     res.json({ success: true, destino: result.rows[0] });
   } catch (error) {
-    console.error('Error al actualizar destino fijo:', error);
+    logBackendError('Error al actualizar destino fijo:', error);
     res.status(500).json({ success: false, error: 'Error al actualizar destino' });
   }
 });
@@ -621,7 +641,7 @@ app.delete('/api/destinos_fijos/:id', async (req, res) => {
     await db.query('DELETE FROM destinos_fijos WHERE id = $1', [id]);
     res.json({ success: true });
   } catch (error) {
-    console.error('Error al eliminar destino fijo:', error);
+    logBackendError('Error al eliminar destino fijo:', error);
     res.status(500).json({ success: false, error: 'Error al eliminar destino' });
   }
 });
@@ -632,7 +652,7 @@ app.get('/api/tarifas', async (req, res) => {
     const result = await db.query('SELECT * FROM tarifas ORDER BY id DESC LIMIT 1');
     res.json({ success: true, tarifas: result.rows[0] });
   } catch (error) {
-    console.error('Error al obtener tarifas:', error);
+    logBackendError('Error al obtener tarifas:', error);
     res.status(500).json({ success: false, error: 'Error al obtener tarifas' });
   }
 });
@@ -658,7 +678,7 @@ app.post('/api/tarifas', async (req, res) => {
     );
     res.json({ success: true, tarifas: result.rows[0] });
   } catch (error) {
-    console.error('Error al actualizar tarifas:', error);
+    logBackendError('Error al actualizar tarifas:', error);
     res.status(500).json({ success: false, error: 'Error al actualizar tarifas' });
   }
 });
@@ -679,14 +699,16 @@ app.post('/api/choferes/register', async (req, res) => {
     }
 
     const saltRounds = 10;
-    const defaultPassword = await bcrypt.hash(clave || '123456', saltRounds);
+    const initialPassword = clave || env.DRIVER_INITIAL_PASSWORD;
+    if (typeof initialPassword !== 'string' || !initialPassword.trim() || initialPassword.includes('replace-me')) {
+      return res.status(400).json({ success: false, error: 'Configurá una contraseña inicial para el chofer.' });
+    }
+    const defaultPassword = await bcrypt.hash(initialPassword, saltRounds);
 
-    // Guardar las imágenes directamente como Base64 en la base de datos
-    // Esto evita requerir configuración adicional de Storage y funciona con src={foto_url}
-    fotoPerfilUrl = foto_perfil_base64 || null;
-    fotoCarnetUrl = foto_carnet_base64 || null;
-    fotoDniUrl = foto_dni_base64 || null;
-    fotoAutoUrl = foto_auto_base64 || null;
+    const fotoPerfilUrl = foto_perfil_base64 || null;
+    const fotoCarnetUrl = await attachments.save(foto_carnet_base64);
+    const fotoDniUrl = await attachments.save(foto_dni_base64);
+    const fotoAutoUrl = await attachments.save(foto_auto_base64);
 
     const safeFechaNacimiento = (fecha_nacimiento && String(fecha_nacimiento).trim() !== '') ? String(fecha_nacimiento).trim() : null;
     const safeLicenciaVencimiento = (licencia_vencimiento && String(licencia_vencimiento).trim() !== '') ? String(licencia_vencimiento).trim() : null;
@@ -697,13 +719,15 @@ app.post('/api/choferes/register', async (req, res) => {
     const result = await db.query(
       `INSERT INTO choferes 
        (nombre, apellido, email, clave, telefono, domicilio, dni, fecha_nacimiento, licencia_vencimiento, numero_movil, tipo_chofer, vehiculo_modelo, vehiculo_color, vehiculo_patente, datos_pago, foto_url, dni_foto_url, vehiculo_foto_url, carnet_foto_url, estado, created_at) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'inactivo', NOW()) RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'inactivo', NOW())
+       RETURNING id, nombre, apellido, numero_movil, estado`,
       [nombre, apellido, safeEmail, defaultPassword, telefono, domicilio, dni, safeFechaNacimiento, safeLicenciaVencimiento, safeNumeroMovil, safeTipoChofer, vehiculo_modelo, vehiculo_color, vehiculo_patente, datos_cobro, fotoPerfilUrl, fotoDniUrl, fotoAutoUrl, fotoCarnetUrl]
     );
 
     res.json({ success: true, chofer: result.rows[0] });
   } catch (error) {
-    console.error('Error registrando chofer:', error);
+    if (error.status === 400 || error.status === 503) return res.status(error.status).json({ success: false, error: error.message });
+    logBackendError('Error registrando chofer:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor.' });
   }
 });
@@ -726,7 +750,7 @@ app.post('/api/choferes/login', async (req, res) => {
         }
 
         const hasValidCoords = lat != null && lng != null && !isNaN(parseFloat(lat)) && !isNaN(parseFloat(lng));
-        if (hasValidCoords) {
+        if (hasValidCoords && !(await hasRecoverySchema())) {
           const parsedLat = parseFloat(lat);
           const parsedLng = parseFloat(lng);
           await db.query(
@@ -744,7 +768,7 @@ app.post('/api/choferes/login', async (req, res) => {
         chofer.estado = 'libre';
         chofer.is_online = true;
 
-        io.emit('driver_status_changed', {
+        emitOperational('driver_status_changed', {
           chofer_id: chofer.id,
           dni: chofer.dni,
           numero_movil: chofer.numero_movil,
@@ -754,7 +778,7 @@ app.post('/api/choferes/login', async (req, res) => {
         });
 
         if (hasValidCoords) {
-          io.emit('driver_location', {
+          emitOperational('driver_location', {
             chofer_id: chofer.id,
             dni: chofer.dni,
             movil: chofer.numero_movil,
@@ -768,7 +792,8 @@ app.post('/api/choferes/login', async (req, res) => {
 
         // Eliminar la clave antes de enviarlo al cliente
         delete chofer.clave;
-        res.json({ success: true, chofer });
+        const session = await sessions.issue('chofer', chofer.id);
+        res.set('Cache-Control', 'no-store').json({ success: true, chofer, session });
       } else {
         res.json({ success: false, error: 'Credenciales incorrectas' });
       }
@@ -776,7 +801,7 @@ app.post('/api/choferes/login', async (req, res) => {
       res.json({ success: false, error: 'Credenciales incorrectas' });
     }
   } catch (error) {
-    console.error('Error en login de chofer:', error);
+    logBackendError('Error en login de chofer:', error);
     res.status(500).json({ success: false, error: 'Error interno' });
   }
 });
@@ -785,10 +810,9 @@ app.post('/api/choferes/login', async (req, res) => {
 app.post('/api/choferes/logout', async (req, res) => {
   const { chofer_id, dni, numero_movil } = req.body;
   try {
-    const parsedId = Number.isInteger(Number(chofer_id)) ? Number(chofer_id) : null;
     const result = await db.query(
-      "UPDATE choferes SET is_online = false, estado = 'inactivo', ultima_conexion = NOW() WHERE (id = $1 AND $1 IS NOT NULL) OR dni = $2 OR numero_movil = $3 RETURNING *",
-      [parsedId, String(dni || chofer_id || ''), String(numero_movil || '')]
+      "UPDATE choferes SET is_online = false, estado = 'inactivo', ultima_conexion = NOW() WHERE id = $1 RETURNING id, dni, numero_movil, estado, is_online",
+      [chofer_id]
     );
 
     const chofer = result.rows.length > 0 ? result.rows[0] : null;
@@ -802,13 +826,13 @@ app.post('/api/choferes/logout', async (req, res) => {
     }
 
     // Emitir a todos los clientes (operador, pasajeros, choferes)
-    io.emit('driver_disconnected', { 
+    emitOperational('driver_disconnected', { 
       chofer_id: targetId, 
       dni: targetDni, 
       movil: targetMovil, 
       numero_movil: targetMovil 
     });
-    io.emit('driver_status_changed', { 
+    emitOperational('driver_status_changed', { 
       chofer_id: targetId, 
       dni: targetDni, 
       numero_movil: targetMovil, 
@@ -820,26 +844,26 @@ app.post('/api/choferes/logout', async (req, res) => {
       if (cId == targetId || cId == targetDni) delete connectedDrivers[sId];
     }
 
+    await sessions.revoke(require('./session-store').bearerToken(req));
     res.json({ success: true, chofer });
   } catch (err) {
-    console.error('Error al cerrar sesión de chofer:', err);
+    logBackendError('Error al cerrar sesión de chofer:', err);
     res.status(500).json({ success: false, error: 'Error al cerrar sesión' });
   }
 });
 
 // Aceptar un viaje (Chofer)
-app.post('/api/viajes/accept', async (req, res) => {
+app.post('/api/viajes/accept', transactional(async (req, res) => {
   const { viaje_id, chofer_id } = req.body;
   try {
-    if (activeRideTimeouts[viaje_id]) {
-      clearTimeout(activeRideTimeouts[viaje_id]);
-      delete activeRideTimeouts[viaje_id];
-    }
-    // 1. Actualizar el viaje en la base de datos
+    const driver = await db.query("SELECT id FROM choferes WHERE id = $1 AND is_online AND estado = 'libre' AND suspendido IS NOT TRUE FOR UPDATE", [chofer_id]);
+    if (!driver.rowCount) return res.status(409).json({ success: false, error: 'Móvil no disponible' });
     const result = await db.query(
-      "UPDATE viajes SET chofer_id = $1, estado = 'en_camino' WHERE id = $2 RETURNING *",
+      "UPDATE viajes SET chofer_id = $1, estado = 'en_camino' WHERE id = $2 AND estado = 'solicitado' AND chofer_id IS NULL AND oferta_chofer_id = $1 AND oferta_vence_en > clock_timestamp() AND NOT EXISTS (SELECT 1 FROM viajes v WHERE v.chofer_id = $1 AND v.estado IN ('en_camino','en_viaje','en_curso')) RETURNING *",
       [chofer_id, viaje_id]
     );
+
+    if (!result.rowCount) return res.status(409).json({ success: false, error: 'Oferta no disponible' });
 
     // Actualizar estado del chofer automáticamente a ocupado (manteniendo is_online = true para monitoreo en mapa)
     await db.query(
@@ -855,14 +879,14 @@ app.post('/api/viajes/accept', async (req, res) => {
 
     // 2. Buscar datos del chofer para avisarle al pasajero y al operador
     const choferQuery = await db.query(
-      'SELECT id, dni, nombre, apellido, numero_movil, vehiculo_modelo, vehiculo_patente, foto_url, datos_pago FROM choferes WHERE id = $1',
+      'SELECT id, nombre, apellido, numero_movil, vehiculo_modelo, vehiculo_patente, foto_url, datos_pago FROM choferes WHERE id = $1',
       [chofer_id]
     );
     
     const datosChofer = choferQuery.rows[0];
 
     // Emitir cambio automático a OCUPADO para el panel operador y el chofer
-    io.emit('driver_status_changed', {
+    emitOperational('driver_status_changed', {
       chofer_id: datosChofer ? datosChofer.id : chofer_id,
       dni: datosChofer ? datosChofer.dni : undefined,
       numero_movil: datosChofer ? datosChofer.numero_movil : undefined,
@@ -872,7 +896,7 @@ app.post('/api/viajes/accept', async (req, res) => {
     });
 
     // 3. Emitir evento por socket para avisarle al pasajero
-    io.emit('ride_accepted', {
+    emitOperational('ride_accepted', {
       viaje_id: viaje_id,
       pasajero_id: viajeActualizado.usuario_id,
       chofer: datosChofer,
@@ -881,39 +905,40 @@ app.post('/api/viajes/accept', async (req, res) => {
 
     res.json({ success: true, viaje: viajeActualizado });
   } catch (error) {
-    console.error('Error al aceptar viaje:', error);
+    logBackendError('Error al aceptar viaje:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
-});
+}));
 
 // Empezar un viaje (Chofer llega al pasajero)
-app.post('/api/viajes/start', async (req, res) => {
+app.post('/api/viajes/start', transactional(async (req, res) => {
   const { viaje_id, chofer_id } = req.body;
   try {
     const result = await db.query(
-      "UPDATE viajes SET estado = 'en_viaje' WHERE id = $1 RETURNING *",
-      [viaje_id]
+      "UPDATE viajes SET estado = 'en_viaje' WHERE id = $1 AND chofer_id = $2 AND estado = 'en_camino' RETURNING *",
+      [viaje_id, chofer_id]
     );
     
-    if (result.rows.length === 0) return res.json({ success: false, error: 'Viaje no encontrado' });
+    if (result.rows.length === 0) return res.status(409).json({ success: false, error: 'El viaje no se puede iniciar' });
     const viajeActualizado = result.rows[0];
 
     // Avisarle al pasajero que el viaje comenzó
-    io.emit('ride_started', {
+    emitOperational('ride_started', {
       viaje_id: viaje_id,
       pasajero_id: viajeActualizado.usuario_id
     });
 
     res.json({ success: true, viaje: viajeActualizado });
   } catch (error) {
-    console.error('Error al empezar viaje:', error);
+    logBackendError('Error al empezar viaje:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
-});
+}));
 
 // Finalizar un viaje (Chofer pasa a Libre)
-app.post('/api/viajes/finish', async (req, res) => {
-  const { viaje_id, chofer_id, fin_lat, fin_lng, espera_minutos = 0 } = req.body;
+app.post('/api/viajes/finish', transactional(async (req, res) => {
+  const { viaje_id, chofer_id, fin_lat, fin_lng } = req.body;
+  let { espera_minutos = 0 } = req.body;
   try {
     // 1. Obtener viaje y pasajero
     const viajeRes = await db.query('SELECT * FROM viajes WHERE id = $1', [viaje_id]);
@@ -947,6 +972,11 @@ app.post('/api/viajes/finish', async (req, res) => {
       precio100m = parseFloat(tarifas.precio_100m_nocturna);
     }
 
+    if (Object.hasOwn(viaje, 'espera_iniciada_en')) {
+      const elapsed = viaje.espera_iniciada_en ? Math.max(0, Math.floor((Date.now() - new Date(viaje.espera_iniciada_en).getTime()) / 60000)) : 0;
+      espera_minutos = (viaje.espera_minutos || 0) + elapsed;
+    }
+
     // 5. Calcular monto total y comisión
     const costoEspera = (espera_minutos / 60) * parseFloat(tarifas.precio_espera_hora || 0);
     let montoCalculado = bajada + (precio100m * distancia100m) + costoEspera;
@@ -971,11 +1001,12 @@ app.post('/api/viajes/finish', async (req, res) => {
            comision_admin = $5,
            espera_minutos = $6,
            costo_espera = $7
-       WHERE id = $8 RETURNING *`,
-      [fin_lat, fin_lng, distanciaKm, montoCalculado, comisionAdmin, espera_minutos, costoEspera, viaje_id]
+       WHERE id = $8 AND chofer_id = $9 AND estado IN ('en_viaje','en_curso') RETURNING *`,
+      [fin_lat, fin_lng, distanciaKm, montoCalculado, comisionAdmin, espera_minutos, costoEspera, viaje_id, chofer_id]
     );
 
     const viajeActualizado = result.rows[0];
+    if (!viajeActualizado) return res.status(409).json({ success: false, error: 'El viaje no se puede finalizar' });
 
     // Volver a poner al chofer libre automáticamente
     await db.query(
@@ -983,7 +1014,7 @@ app.post('/api/viajes/finish', async (req, res) => {
       [viajeActualizado.chofer_id]
     );
 
-    io.emit('driver_status_changed', {
+    emitOperational('driver_status_changed', {
       chofer_id: viajeActualizado.chofer_id,
       estado: 'libre',
       isOnline: true,
@@ -991,7 +1022,7 @@ app.post('/api/viajes/finish', async (req, res) => {
     });
 
     // Avisar al pasajero del costo final y los datos de pago
-    io.emit('ride_finished', {
+    emitOperational('ride_finished', {
       viaje_id: viaje_id,
       pasajero_id: viajeActualizado.usuario_id,
       chofer_id: viajeActualizado.chofer_id,
@@ -1002,25 +1033,21 @@ app.post('/api/viajes/finish', async (req, res) => {
 
     res.json({ success: true, viaje: viajeActualizado });
   } catch (error) {
-    console.error('Error al finalizar viaje:', error);
-    res.status(500).json({ success: false, error: error.message || 'Error interno del servidor' });
+    logBackendError('Error al finalizar viaje:', error);
+    res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
-});
+}));
 
 // Cancelar un viaje (Chofer, Pasajero u Operador -> el chofer vuelve automáticamente a Libre)
-app.post('/api/viajes/cancel', async (req, res) => {
+app.post('/api/viajes/cancel', transactional(async (req, res) => {
   const { viaje_id, chofer_id, cancelado_por = 'usuario' } = req.body;
   try {
-    if (activeRideTimeouts[viaje_id]) {
-      clearTimeout(activeRideTimeouts[viaje_id]);
-      delete activeRideTimeouts[viaje_id];
-    }
 
     const viajeRes = await db.query('SELECT * FROM viajes WHERE id = $1', [viaje_id]);
     if (viajeRes.rows.length === 0) {
       if (chofer_id) {
         await db.query("UPDATE choferes SET estado = 'libre', is_online = true WHERE id = $1 OR dni = $2", [chofer_id, String(chofer_id)]);
-        io.emit('driver_status_changed', {
+        emitOperational('driver_status_changed', {
           chofer_id,
           estado: 'libre',
           isOnline: true,
@@ -1034,10 +1061,11 @@ app.post('/api/viajes/cancel', async (req, res) => {
     const targetChoferId = chofer_id || viajeActual.chofer_id;
 
     const result = await db.query(
-      "UPDATE viajes SET estado = 'cancelado', hora_fin = NOW() WHERE id = $1 RETURNING *",
+      "UPDATE viajes SET estado = 'cancelado', hora_fin = NOW() WHERE id = $1 AND estado IN ('solicitado','en_camino','en_viaje','en_curso') RETURNING *",
       [viaje_id]
     );
     const viajeCancelado = result.rows[0];
+    if (!viajeCancelado) return res.status(409).json({ success: false, error: 'El viaje no se puede cancelar' });
 
     if (targetChoferId) {
       const chRes = await db.query(
@@ -1045,7 +1073,7 @@ app.post('/api/viajes/cancel', async (req, res) => {
         [targetChoferId]
       );
       const ch = chRes.rows[0];
-      io.emit('driver_status_changed', {
+      emitOperational('driver_status_changed', {
         chofer_id: ch ? ch.id : targetChoferId,
         dni: ch ? ch.dni : undefined,
         numero_movil: ch ? ch.numero_movil : undefined,
@@ -1055,7 +1083,7 @@ app.post('/api/viajes/cancel', async (req, res) => {
       });
     }
 
-    io.emit('ride_cancelled', {
+    emitOperational('ride_cancelled', {
       viaje_id: viajeCancelado.id,
       pasajero_id: viajeCancelado.usuario_id,
       chofer_id: targetChoferId,
@@ -1064,13 +1092,13 @@ app.post('/api/viajes/cancel', async (req, res) => {
 
     res.json({ success: true, viaje: viajeCancelado });
   } catch (error) {
-    console.error('Error al cancelar viaje:', error);
+    logBackendError('Error al cancelar viaje:', error);
     res.status(500).json({ success: false, error: 'Error interno al cancelar el viaje' });
   }
-});
+}));
 
 // Endpoint para que el pasajero registre el método de pago y cierre el modal
-app.post('/api/viajes/pay', async (req, res) => {
+app.post('/api/viajes/pay', transactional(async (req, res) => {
   const { viaje_id, metodo_pago } = req.body;
   try {
     const result = await db.query(
@@ -1082,13 +1110,13 @@ app.post('/api/viajes/pay', async (req, res) => {
     }
     res.json({ success: true, viaje: result.rows[0] });
   } catch (error) {
-    console.error('Error al registrar pago:', error);
+    logBackendError('Error al registrar pago:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
-});
+}));
 
 // Endpoint para calificar al chofer con 1 a 5 estrellas al finalizar el viaje
-app.post('/api/viajes/calificar', async (req, res) => {
+app.post('/api/viajes/calificar', transactional(async (req, res) => {
   const { viaje_id, chofer_id, usuario_id, estrellas, comentario = '', etiquetas = [] } = req.body;
   
   if (!estrellas || estrellas < 1 || estrellas > 5) {
@@ -1106,7 +1134,7 @@ app.post('/api/viajes/calificar', async (req, res) => {
         [viaje_id ? String(viaje_id) : null, chofer_id ? String(chofer_id) : null, usuario_id ? String(usuario_id) : null, estrellas, comentario, etiquetasStr]
       );
     } catch (e) {
-      console.warn('Nota guardando en calificaciones:', e.message);
+      logBackendError('Nota guardando en calificaciones:', e);
     }
 
     // 2. Actualizar el registro del viaje
@@ -1122,7 +1150,7 @@ app.post('/api/viajes/calificar', async (req, res) => {
           [estrellas, comentario, etiquetasStr, viaje_id]
         );
       } catch (e) {
-        console.warn('Nota actualizando viaje:', e.message);
+        logBackendError('Nota actualizando viaje:', e);
       }
     }
 
@@ -1148,7 +1176,7 @@ app.post('/api/viajes/calificar', async (req, res) => {
           );
 
           // Notificar vía socket para actualizar paneles en vivo
-          io.emit('driver_rated', {
+          emitOperational('driver_rated', {
             chofer_id,
             estrellas,
             promedio: parseFloat(promedio),
@@ -1157,16 +1185,16 @@ app.post('/api/viajes/calificar', async (req, res) => {
           });
         }
       } catch (e) {
-        console.warn('Nota recalculando promedio chofer:', e.message);
+        logBackendError('Nota recalculando promedio chofer:', e);
       }
     }
 
     res.json({ success: true, message: '¡Muchas gracias por calificar tu viaje con Taxis Alberdi!' });
   } catch (error) {
-    console.error('Error al calificar viaje:', error);
+    logBackendError('Error al calificar viaje:', error);
     res.status(500).json({ success: false, error: 'Error interno al registrar calificación' });
   }
-});
+}));
 
 // Endpoint para consultar calificaciones de un chofer
 app.get('/api/choferes/:id/calificaciones', async (req, res) => {
@@ -1201,13 +1229,13 @@ app.get('/api/choferes/:id/calificaciones', async (req, res) => {
       calificaciones: reviewsRes.rows
     });
   } catch (error) {
-    console.error('Error al obtener calificaciones:', error);
+    logBackendError('Error al obtener calificaciones:', error);
     res.status(500).json({ success: false, error: 'Error interno al consultar calificaciones' });
   }
 });
 
 // Solicitar cierre manual por falla de GPS (Chofer -> Operador)
-app.post('/api/viajes/request-manual-close', async (req, res) => {
+app.post('/api/viajes/request-manual-close', transactional(async (req, res) => {
   const { viaje_id } = req.body;
   try {
     const result = await db.query(
@@ -1218,20 +1246,20 @@ app.post('/api/viajes/request-manual-close', async (req, res) => {
     const viajeActualizado = result.rows[0];
 
     // Avisar al operador (y otros) que se necesita cierre manual
-    io.emit('manual_close_requested', {
+    emitOperational('manual_close_requested', {
       viaje_id: viaje_id,
       chofer_id: viajeActualizado.chofer_id
     });
 
     res.json({ success: true, viaje: viajeActualizado });
   } catch (error) {
-    console.error('Error al solicitar cierre manual:', error);
+    logBackendError('Error al solicitar cierre manual:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
-});
+}));
 
 // Forzar cierre de viaje con monto manual (Operador -> Viaje)
-app.post('/api/viajes/force-close', async (req, res) => {
+app.post('/api/viajes/force-close', transactional(async (req, res) => {
   const { viaje_id, monto_manual } = req.body;
   try {
     const viajeRes = await db.query('SELECT * FROM viajes WHERE id = $1', [viaje_id]);
@@ -1251,11 +1279,12 @@ app.post('/api/viajes/force-close', async (req, res) => {
            monto_calculado = $1, 
            comision_admin = $2,
            requiere_cierre_manual = false
-       WHERE id = $3 RETURNING *`,
+       WHERE id = $3 AND estado IN ('en_camino','en_viaje','en_curso') RETURNING *`,
       [monto_manual, comisionAdmin, viaje_id]
     );
 
     const viajeActualizado = result.rows[0];
+    if (!viajeActualizado) return res.status(409).json({ success: false, error: 'El viaje no se puede finalizar' });
 
     // Volver a poner al chofer libre automáticamente
     await db.query(
@@ -1263,7 +1292,7 @@ app.post('/api/viajes/force-close', async (req, res) => {
       [viajeActualizado.chofer_id]
     );
 
-    io.emit('driver_status_changed', {
+    emitOperational('driver_status_changed', {
       chofer_id: viajeActualizado.chofer_id,
       estado: 'libre',
       isOnline: true,
@@ -1271,7 +1300,7 @@ app.post('/api/viajes/force-close', async (req, res) => {
     });
 
     // Avisar al pasajero del costo final
-    io.emit('ride_finished', {
+    emitOperational('ride_finished', {
       viaje_id: viaje_id,
       pasajero_id: viajeActualizado.usuario_id,
       chofer_id: viajeActualizado.chofer_id,
@@ -1281,264 +1310,142 @@ app.post('/api/viajes/force-close', async (req, res) => {
 
     res.json({ success: true, viaje: viajeActualizado });
   } catch (error) {
-    console.error('Error al forzar cierre:', error);
+    logBackendError('Error al forzar cierre:', error);
     res.status(500).json({ success: false, error: 'Error interno' });
   }
-});
+}));
 
 // Obtener tracking público en vivo de un viaje (Seguridad Pasajero)
-app.get('/api/viajes/:id/track', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const result = await db.query(
-      `SELECT v.id, v.usuario_id, v.chofer_id, v.estado, v.origen_lat, v.origen_lng, v.destino_lat, v.destino_lng,
-              v.hora_inicio, v.hora_fin, v.costo_fijo, v.monto_calculado,
-              u.nombre as pasajero_nombre,
-              c.nombre as chofer_nombre, c.apellido as chofer_apellido,
-              c.numero_movil as chofer_movil, c.vehiculo_modelo, c.vehiculo_patente,
-              c.vehiculo_color, c.foto_url as chofer_foto, c.lat as chofer_lat, c.lng as chofer_lng,
-              c.is_online as chofer_online,
-              df.nombre_destino as destino_fijo_nombre
-       FROM viajes v
-       LEFT JOIN usuarios u ON v.usuario_id = u.id
-       LEFT JOIN choferes c ON v.chofer_id = c.id
-       LEFT JOIN destinos_fijos df ON v.destino_fijo_id = df.id
-       WHERE v.id = $1`,
-      [id]
-    );
+app.get('/api/viajes/:id/track', (_req, res) => {
+  res.set('Cache-Control', 'no-store').status(410).json({ success: false, error: 'Usá un enlace de seguimiento vigente' });
+});
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+app.get('/track/:id', (_req, res) => {
+  res.set('Cache-Control', 'no-store').status(410).send('Este enlace de seguimiento ya no es válido.');
+});
+
+app.get('/track', (_req, res) => {
+  res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer')
+    .redirect(302, new URL('/track/compartido', config.links.OPERATOR_WEB_URL).href);
+});
+
+app.get('/api/cobertura', async (req, res) => {
+  const coverage = await coverageConfig(db);
+  res.json({ success: true, cobertura: { ...coverage, editable: coverage.editable && req.identity.role === 'administrador' } });
+});
+app.post('/api/cobertura', async (req, res) => {
+  const value = req.body;
+  if (!validCoverage(value)) return res.status(400).json({ success: false, error: 'Centro o radio inválido.' });
+  if (!(await coverageConfig(db)).editable) return res.status(503).json({ success: false, error: 'Configuración persistente pendiente.' });
+  await db.query(`INSERT INTO public.cobertura_servicio (id, lat, lng, radio_km) VALUES (1, $1, $2, $3)
+    ON CONFLICT (id) DO UPDATE SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, radio_km = EXCLUDED.radio_km`,
+  [value.lat, value.lng, value.radiusKm]);
+  res.json({ success: true });
+});
+
+app.post('/api/viajes/ruta', async (req, res) => {
+  const from = routePoint(req.body?.origen), to = routePoint(req.body?.destino);
+  if (!from || !to) return res.status(400).json({ success: false, error: 'Coordenadas inválidas.' });
+  const ruta = await findRoute(from, to);
+  if (!ruta) return res.status(422).json({ success: false, error: 'No hay una ruta por calles disponible.' });
+  res.json({ success: true, ruta });
+});
+
+app.post('/api/viajes/estimacion', async (req, res) => {
+  const body = req.body || {};
+  let from = routePoint(body.origen), to = routePoint(body.destino);
+  let passenger = req.identity.id, fixedId = body.destino_fijo_id ?? null;
+  if (req.identity.role === 'chofer') {
+    if (!validId(body.viaje_id)) return res.status(400).json({ success: false });
+    const { rows: [trip] } = await db.query(
+      `SELECT * FROM viajes WHERE id = $1 AND ((chofer_id = $2 AND estado IN ('en_camino','en_viaje','en_curso'))
+       OR (oferta_chofer_id = $2 AND estado = 'solicitado' AND oferta_vence_en > clock_timestamp()))`, [body.viaje_id, req.identity.id]);
+    if (!trip) return res.status(404).json({ success: false });
+    if (trip.cotizacion_id) {
+      const snapshot = await acceptedQuote(db, trip.cotizacion_id);
+      if (snapshot) return res.json({ success: true, ...snapshot });
     }
-
-    const row = result.rows[0];
-    res.json({
-      success: true,
-      viaje: {
-        id: row.id,
-        usuario_id: row.usuario_id,
-        estado: row.estado,
-        origen_lat: row.origen_lat,
-        origen_lng: row.origen_lng,
-        destino_lat: row.destino_lat,
-        destino_lng: row.destino_lng,
-        destino_fijo_nombre: row.destino_fijo_nombre,
-        hora_inicio: row.hora_inicio,
-        hora_fin: row.hora_fin,
-        pasajero: row.pasajero_nombre ? { nombre: row.pasajero_nombre } : null,
-        chofer: row.chofer_id ? {
-          id: row.chofer_id,
-          nombre: row.chofer_nombre,
-          apellido: row.chofer_apellido,
-          numero_movil: row.chofer_movil,
-          vehiculo_modelo: row.vehiculo_modelo,
-          vehiculo_patente: row.vehiculo_patente,
-          vehiculo_color: row.vehiculo_color,
-          foto_url: row.chofer_foto,
-          lat: row.chofer_lat,
-          lng: row.chofer_lng,
-          is_online: row.chofer_online
-        } : null
-      }
-    });
-  } catch (error) {
-    console.error('Error al obtener tracking de viaje:', error);
-    res.status(500).json({ success: false, error: 'Error al consultar tracking' });
+    if ([trip.origen_lat, trip.origen_lng, trip.destino_lat, trip.destino_lng].some(value => value == null)) {
+      return res.status(422).json({ success: false, error: 'El viaje no tiene un destino geocodificado.' });
+    }
+    from = routePoint({ lat: Number(trip.origen_lat), lng: Number(trip.origen_lng) });
+    to = routePoint({ lat: Number(trip.destino_lat), lng: Number(trip.destino_lng) });
+    passenger = trip.usuario_id;
+    fixedId = trip.destino_fijo_id;
   }
+  if (typeof fixedId === 'string' && /^[1-9][0-9]*$/.test(fixedId)) fixedId = Number(fixedId);
+  if (!from || !to || (fixedId !== null && (!Number.isInteger(fixedId) || fixedId < 1 || fixedId > 2147483647))) {
+    return res.status(400).json({ success: false, error: 'Origen o destino inválido.' });
+  }
+  const fixed = fixedId === null ? null : await verifiedFixedDestination(fixedId);
+  if (fixedId !== null && (!fixed || fixed.destination.lat !== to.lat || fixed.destination.lng !== to.lng)) {
+    return res.status(422).json({ success: false, error: 'Este destino fijo necesita coordenadas verificadas en el catálogo.' });
+  }
+  if (req.identity.role === 'pasajero') {
+    const coverage = await coverageConfig(db);
+    if (!withinCoverage(from, coverage) || !withinCoverage(to, coverage)) {
+      return res.status(422).json({ success: false, error: 'El origen y el destino deben estar dentro de la cobertura.' });
+    }
+  }
+  const ruta = await findRoute(from, to);
+  if (!ruta) return res.status(422).json({ success: false, error: 'No hay una ruta por calles disponible.' });
+  const [{ rows: [tariff] }, { rows: [user] }] = await Promise.all([
+    db.query('SELECT * FROM tarifas ORDER BY id DESC LIMIT 1'),
+    db.query('SELECT es_jubilado FROM usuarios WHERE id = $1', [passenger]),
+  ]);
+  if (!tariff) return res.status(422).json({ success: false, error: 'Tarifa no disponible.' });
+  const interurban = ruta.distanceMeters > 15000 || calculateDistance(from.lat, from.lng, -33.044167, -61.168056, 1) > 15;
+  const waitingMinutes = req.identity.role === 'pasajero' ? body.espera_minutos ?? 0 : 0;
+  if (!Number.isFinite(waitingMinutes) || waitingMinutes < 0 || waitingMinutes > 1440) {
+    return res.status(400).json({ success: false, error: 'Tiempo de espera inválido.' });
+  }
+  const estimacion = estimateFare({ tariff, meters: ruta.distanceMeters, fixed: fixed?.price, retired: user?.es_jubilado, interurban, waitingMinutes });
+  if (!estimacion) return res.status(422).json({ success: false, error: 'Tarifa no disponible.' });
+  const cotizacion = req.identity.role === 'pasajero' && body.solo_simular !== true && waitingMinutes === 0 && await quotesAvailable(db)
+    ? await issueQuote(db, passenger, { version: 1, from, to, fixedId, retired: Boolean(user?.es_jubilado),
+      waitingMinutes, tariff, fixedPrice: fixed?.price ?? null, route: ruta, estimate: estimacion }, quoteSeconds) : null;
+  res.json({ success: true, ruta, estimacion, ...(cotizacion && { cotizacion }) });
 });
 
-// Página Web pública de seguimiento en tiempo real (abierta desde WhatsApp)
-app.get('/track/:id', async (req, res) => {
-  const viajeId = req.params.id;
-  const origenParam = req.query.origen || '';
-  const destinoParam = req.query.destino || '';
+app.post('/api/viajes/confirmar-llegada', transactional(async (req, res) => {
+  const { viaje_id, chofer_id, punto_alternativo_confirmado } = req.body;
+  const { rows: [trip] } = await db.query(
+    `SELECT v.id, v.usuario_id, v.origen_lat, v.origen_lng,
+      (to_jsonb(v)->>'oferta_aceptada_en')::timestamptz AS aceptada,
+      (to_jsonb(v)->>'llegada_confirmada_en')::timestamptz AS llegada,
+      c.lat, c.lng, to_jsonb(c)->>'gps_actualizado_en' AS gps
+     FROM viajes v JOIN choferes c ON c.id = v.chofer_id
+     WHERE v.id = $1 AND v.chofer_id = $2 AND v.estado = 'en_camino' FOR SHARE OF c`, [viaje_id, chofer_id]);
+  if (!trip?.aceptada) return res.status(409).json({ success: false, error: 'La llegada todavía no está disponible para este viaje.' });
+  if (trip.llegada) return res.json({ success: true, llegada: trip.llegada });
+  const timestamp = Date.parse(trip.gps);
+  if (!Number.isFinite(timestamp) || timestamp < Date.parse(trip.aceptada) || Date.now() - timestamp > 30_000 ||
+      [trip.lat, trip.lng, trip.origen_lat, trip.origen_lng].some(value => value == null || !Number.isFinite(Number(value)))) {
+    return res.status(409).json({ success: false, error: 'Esperá una ubicación GPS reciente e intentá otra vez.' });
+  }
+  const distance = calculateDistance(trip.lat, trip.lng, trip.origen_lat, trip.origen_lng, 1) * 1000;
+  if (distance > 200 || (distance > 75 && punto_alternativo_confirmado !== true)) {
+    return res.status(409).json({ success: false, error: 'Acercate al origen o confirmá con el pasajero un punto cercano.' });
+  }
+  const { rows: [updated] } = await db.query(
+    'UPDATE viajes SET llegada_confirmada_en = clock_timestamp() WHERE id = $1 RETURNING llegada_confirmada_en', [viaje_id]);
+  emitOperational('driver_arrived', { viaje_id, chofer_id, pasajero_id: trip.usuario_id });
+  res.json({ success: true, llegada: updated.llegada_confirmada_en });
+}));
 
-  const html = `<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>🛡️ Seguimiento en Vivo - Radio Taxi Alberdi</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-    header { background: #1e293b; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08); z-index: 1000; }
-    .badge-live { display: flex; align-items: center; gap: 6px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239,68,68,0.3); padding: 5px 12px; borderRadius: 20px; color: #f87171; font-weight: 800; font-size: 12px; }
-    .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: pulse 1.5s infinite; }
-    @keyframes pulse { 0% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(1.3); } 100% { opacity: 1; transform: scale(1); } }
-    #map { flex: 1; width: 100%; height: 100%; }
-    .bottom-panel { position: absolute; bottom: 0; left: 0; right: 0; z-index: 1000; padding: 14px; background: linear-gradient(to top, rgba(15,23,42,0.98) 85%, transparent); pointer-events: none; }
-    .card { max-width: 500px; margin: 0 auto; background: #1e293b; border-radius: 20px; padding: 18px 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.6); border: 1px solid rgba(255,255,255,0.1); pointer-events: auto; }
-    .status-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 12px; font-weight: bold; font-size: 13px; margin-bottom: 12px; }
-    .driver-box { display: flex; align-items: center; gap: 14px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 12px; }
-    .driver-img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; border: 2px solid #10b981; }
-    .btn-contact { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px; border-radius: 10px; text-decoration: none; font-size: 13px; font-weight: bold; text-align: center; }
-  </style>
-</head>
-<body>
-  <header>
-    <div style="display: flex; align-items: center; gap: 10px;">
-      <span style="font-size: 24px;">🛡️</span>
-      <div>
-        <h1 style="font-size: 16px; font-weight: 800;">Radio Taxi Alberdi</h1>
-        <p style="font-size: 12px; color: #94a3b8;">Seguimiento Seguro en Vivo</p>
-      </div>
-    </div>
-    <div class="badge-live">
-      <div class="pulse-dot"></div>
-      EN VIVO
-    </div>
-  </header>
-
-  <div id="map"></div>
-
-  <div class="bottom-panel">
-    <div class="card">
-      <div id="statusBadge" class="status-pill" style="background: #0284c7; color: #fff;">
-        🚖 Chofer en camino al punto de partida
-      </div>
-
-      <div class="driver-box" id="driverBox">
-        <img id="driverPhoto" class="driver-img" src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80" alt="Chofer" />
-        <div style="flex: 1;">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <strong id="driverName" style="font-size: 16px;">Chofer asignado</strong>
-            <span id="driverMovil" style="background: #3b82f6; color: #fff; font-size: 11px; font-weight: bold; padding: 2px 7px; border-radius: 6px;">MÓVIL</span>
-          </div>
-          <p id="driverCar" style="font-size: 13px; color: #94a3b8; margin: 3px 0 0 0;">Vehículo de flota oficial</p>
-          <p id="driverPlate" style="font-size: 12px; color: #cbd5e1; font-weight: bold; margin: 2px 0 0 0;">Patente: --</p>
-        </div>
-      </div>
-
-      <div style="margin-bottom: 12px; font-size: 13px;">
-        <div style="margin-bottom: 4px; color: #cbd5e1;">
-          <strong style="color: #3b82f6;">📍 Origen:</strong> <span id="txtOrigen">${origenParam || 'Punto de partida'}</span>
-        </div>
-        <div style="color: #cbd5e1;">
-          <strong style="color: #ef4444;">🏁 Destino:</strong> <span id="txtDestino">${destinoParam || 'Destino acordado'}</span>
-        </div>
-      </div>
-
-      <div style="display: flex; gap: 10px;">
-        <a href="tel:03464422222" class="btn-contact" style="background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.15);">
-          📞 Llamar Base
-        </a>
-        <a href="https://api.whatsapp.com/send?phone=5493464555555&text=Hola%20Radio%20Taxi%20Alberdi,%20estoy%20siguiendo%20el%20viaje%20${viajeId}" class="btn-contact" style="background: #25D366; color: #fff;">
-          💬 WhatsApp Base
-        </a>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    const viajeId = '${viajeId}';
-    let choferId = null;
-    let map, taxiMarker, originMarker, destMarker;
-
-    // Inicializar mapa centrado en Casilda
-    map = L.map('map', { zoomControl: false }).setView([-33.044167, -61.168056], 15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
-
-    const taxiIcon = L.divIcon({
-      className: 'taxi-icon',
-      html: '<div style="background:#10b981;border:3px solid #fff;border-radius:50%;width:44px;height:44px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.5);font-size:22px;">🚖</div>',
-      iconSize: [44, 44],
-      iconAnchor: [22, 22]
-    });
-
-    const originIcon = L.divIcon({
-      className: 'origin-icon',
-      html: '<div style="background:#3b82f6;border:3px solid #fff;border-radius:50%;width:36px;height:36px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,0.4);font-size:18px;">📍</div>',
-      iconSize: [36, 36],
-      iconAnchor: [18, 18]
-    });
-
-    const destIcon = L.divIcon({
-      className: 'dest-icon',
-      html: '<div style="background:#ef4444;border:3px solid #fff;border-radius:50%;width:36px;height:36px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,0.4);font-size:18px;">🏁</div>',
-      iconSize: [36, 36],
-      iconAnchor: [18, 18]
-    });
-
-    function updateDriverLocation(lat, lng) {
-      if (!lat || !lng) return;
-      const coords = [parseFloat(lat), parseFloat(lng)];
-      if (taxiMarker) {
-        taxiMarker.setLatLng(coords);
-      } else {
-        taxiMarker = L.marker(coords, { icon: taxiIcon }).addTo(map);
-      }
-      map.panTo(coords, { animate: true, duration: 1 });
-    }
-
-    async function fetchTrip() {
-      try {
-        const res = await fetch('/api/viajes/' + viajeId + '/track');
-        const data = await res.json();
-        if (data.success && data.viaje) {
-          const v = data.viaje;
-          const statusBadge = document.getElementById('statusBadge');
-          if (v.estado === 'en_curso') {
-            statusBadge.innerText = '🚘 En viaje hacia el destino';
-            statusBadge.style.background = '#10b981';
-          } else if (v.estado === 'finalizado') {
-            statusBadge.innerText = '✅ Viaje finalizado con éxito';
-            statusBadge.style.background = '#475569';
-          } else {
-            statusBadge.innerText = '🚖 Chofer en camino al punto de partida';
-            statusBadge.style.background = '#0284c7';
-          }
-
-          if (v.chofer) {
-            choferId = v.chofer.id;
-            document.getElementById('driverName').innerText = v.chofer.nombre + ' ' + v.chofer.apellido;
-            document.getElementById('driverMovil').innerText = 'MÓVIL #' + v.chofer.numero_movil;
-            document.getElementById('driverCar').innerText = '🚗 ' + v.chofer.vehiculo_modelo + (v.chofer.vehiculo_color ? ' · ' + v.chofer.vehiculo_color : '');
-            document.getElementById('driverPlate').innerText = 'Patente: ' + (v.chofer.vehiculo_patente || '--');
-            if (v.chofer.foto_url) document.getElementById('driverPhoto').src = v.chofer.foto_url;
-            if (v.chofer.lat && v.chofer.lng) updateDriverLocation(v.chofer.lat, v.chofer.lng);
-          }
-
-          if (v.origen_lat && v.origen_lng && !originMarker) {
-            originMarker = L.marker([v.origen_lat, v.origen_lng], { icon: originIcon }).addTo(map);
-          }
-          if (v.destino_lat && v.destino_lng && !destMarker) {
-            destMarker = L.marker([v.destino_lat, v.destino_lng], { icon: destIcon }).addTo(map);
-          }
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    }
-
-    fetchTrip();
-    setInterval(fetchTrip, 4000);
-
-    const socket = io();
-    socket.on('driver_location', (data) => {
-      if (choferId && (data.chofer_id === choferId || data.dni === choferId)) {
-        if (data.lat && data.lng) updateDriverLocation(data.lat, data.lng);
-      }
-    });
-    socket.on('ride_started', (data) => {
-      if (data.viaje_id === viajeId) fetchTrip();
-    });
-    socket.on('ride_finished', (data) => {
-      if (data.viaje_id === viajeId) fetchTrip();
-    });
-  </script>
-</body>
-</html>`;
-
-  res.send(html);
+app.get('/api/viajes/activo', async (req, res) => {
+  const { id, role } = req.identity;
+  const { rows } = await db.query(
+    "SELECT v.*, u.nombre AS pasajero_nombre, c.id AS movil_id, c.nombre AS movil_nombre, c.apellido AS movil_apellido, c.numero_movil, c.vehiculo_modelo, c.vehiculo_patente, c.lat, c.lng, c.ultima_conexion, to_jsonb(c)->>'gps_actualizado_en' AS gps_actualizado_en FROM viajes v LEFT JOIN usuarios u ON u.id = v.usuario_id LEFT JOIN choferes c ON c.id = v.chofer_id WHERE (CASE WHEN $2 = 'pasajero' THEN v.usuario_id = $1 ELSE v.chofer_id = $1 OR (v.estado = 'solicitado' AND v.oferta_chofer_id = $1) END) AND v.estado = ANY($3) AND (v.estado <> 'solicitado' OR v.oferta_vence_en > clock_timestamp()) ORDER BY (v.estado <> 'solicitado') DESC, v.created_at DESC LIMIT 1",
+    [id, role, activeStates]
+  );
+  const row = rows[0];
+  if (!row) return res.json({ success: true, viaje: null });
+  const { movil_id, movil_nombre, movil_apellido, numero_movil, vehiculo_modelo, vehiculo_patente, lat, lng, ultima_conexion, gps_actualizado_en, solicitud_clave, ...viaje } = row;
+  const chofer = movil_id ? { id: movil_id, nombre: movil_nombre, apellido: movil_apellido, numero_movil, vehiculo_modelo, vehiculo_patente, lat, lng, ultima_conexion, gps_actualizado_en, ubicacion_desactualizada: !gps_actualizado_en || Date.now() - new Date(gps_actualizado_en).getTime() > 60_000 } : null;
+  res.json({ success: true, viaje, chofer });
 });
 
-// Obtener historial de viajes del pasajero
 app.get('/api/viajes/pasajero/:id', async (req, res) => {
   try {
     const result = await db.query(
@@ -1551,7 +1458,7 @@ app.get('/api/viajes/pasajero/:id', async (req, res) => {
     );
     res.json({ success: true, viajes: result.rows });
   } catch (error) {
-    console.error('Error obteniendo historial de pasajero:', error);
+    logBackendError('Error obteniendo historial de pasajero:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
 });
@@ -1564,7 +1471,7 @@ app.get('/api/choferes/activos', async (req, res) => {
     );
     res.json({ success: true, choferes: result.rows });
   } catch (error) {
-    console.error('Error:', error);
+    logBackendError('Error:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor' });
   }
 });
@@ -1573,11 +1480,11 @@ app.get('/api/choferes/activos', async (req, res) => {
 app.get('/api/choferes', async (req, res) => {
   try {
     const result = await db.query(
-      "SELECT id, nombre, apellido, dni, numero_movil, COALESCE(tipo_chofer, 'Titular') as tipo_chofer, estado, vehiculo_modelo, vehiculo_patente, vehiculo_color, datos_pago, domicilio, telefono, email, fecha_nacimiento, is_online, lat, lng, foto_url, dni_foto_url, vehiculo_foto_url, carnet_foto_url, suspendido, licencia_vencimiento, created_at, COALESCE(calificacion_promedio, 5.0) as calificacion_promedio, COALESCE(total_calificaciones, 0) as total_calificaciones FROM choferes ORDER BY nombre ASC"
+      "SELECT id, nombre, apellido, dni, numero_movil, COALESCE(tipo_chofer, 'Titular') as tipo_chofer, estado, vehiculo_modelo, vehiculo_patente, vehiculo_color, datos_pago, domicilio, telefono, email, fecha_nacimiento, is_online, lat, lng, to_jsonb(choferes)->>'gps_actualizado_en' AS gps_actualizado_en, (SELECT jsonb_build_object('id', v.id, 'estado', v.estado, 'destino_direccion', to_jsonb(v)->'destino_direccion') FROM viajes v WHERE v.chofer_id = choferes.id AND v.estado IN ('en_camino','en_viaje','en_curso') ORDER BY v.created_at DESC LIMIT 1) AS viaje_activo, foto_url, suspendido, licencia_vencimiento, created_at, COALESCE(calificacion_promedio, 5.0) as calificacion_promedio, COALESCE(total_calificaciones, 0) as total_calificaciones FROM choferes ORDER BY nombre ASC"
     );
     res.json({ success: true, choferes: result.rows });
   } catch (error) {
-    console.error('Error al obtener choferes:', error);
+    logBackendError('Error al obtener choferes:', error);
     res.status(500).json({ success: false, error: 'Error al cargar choferes' });
   }
 });
@@ -1587,7 +1494,7 @@ app.get('/api/finanzas/admin', async (req, res) => {
   try {
     const result = await db.query(`
       SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km, 
-             v.metodo_pago, v.comprobante_url, v.comprobante_estado, v.created_at as fecha,
+             v.metodo_pago, (v.comprobante_url IS NOT NULL) AS tiene_comprobante, v.comprobante_estado, v.created_at as fecha,
              c.nombre as chofer_nombre, c.apellido as chofer_apellido, c.numero_movil,
              u.nombre as pasajero_nombre, u.apellido as pasajero_apellido
       FROM viajes v
@@ -1598,7 +1505,7 @@ app.get('/api/finanzas/admin', async (req, res) => {
     `);
     res.json({ success: true, viajes: result.rows });
   } catch (error) {
-    console.error('Error al obtener finanzas:', error);
+    logBackendError('Error al obtener finanzas:', error);
     res.status(500).json({ success: false, error: 'Error al obtener finanzas' });
   }
 });
@@ -1618,7 +1525,7 @@ app.get('/api/finanzas/chofer/:id', async (req, res) => {
     `, [choferId]);
     res.json({ success: true, viajes: result.rows });
   } catch (error) {
-    console.error('Error al obtener viajes del chofer:', error);
+    logBackendError('Error al obtener viajes del chofer:', error);
     res.status(500).json({ success: false, error: 'Error al obtener viajes' });
   }
 });
@@ -1628,136 +1535,90 @@ const connectedDrivers = {}; // socket.id -> chofer_id
 const driverDisconnectTimers = {}; // chofer_id -> setTimeout timer
 
 io.on('connection', (socket) => {
-  console.log(`Nuevo usuario conectado: ${socket.id}`);
+  const { id, role } = socket.data.identity;
+  socket.join(room(role, id));
+  const isOffice = role === 'operador' || role === 'administrador';
+  if (isOffice) socket.join('equipo');
 
-  // Cuando un chofer actualiza su ubicación o pulso
-  socket.on('update_location', async (data) => {
-    // Si había un timer de desconexión pendiente (por bloqueo o minimización), CANCELARLO
-    if (data.chofer_id && driverDisconnectTimers[data.chofer_id]) {
-      clearTimeout(driverDisconnectTimers[data.chofer_id]);
-      delete driverDisconnectTimers[data.chofer_id];
+  function handle(event, allowed, action) {
+    socket.on(event, async (data, respond) => {
+      const ack = typeof respond === 'function' ? respond : () => {};
+      if (!allowed || !data || typeof data !== 'object' || Array.isArray(data)) return ack({ success: false });
+      try { ack({ success: Boolean(await action(data)) }); }
+      catch (error) { logBackendError('Error en evento de operación:', error); ack({ success: false }); }
+    });
+  }
+
+  const own = data => !data.chofer_id || data.chofer_id === id;
+  const states = ['libre', 'ocupado', 'inactivo'];
+  async function setStatus(driver, state) {
+    if (!validId(driver) || !states.includes(state)) return false;
+    const online = state !== 'inactivo';
+    const result = await db.query(
+      'UPDATE choferes SET estado = $1, is_online = $2, ultima_conexion = now() WHERE id = $3',
+      [state, online, driver]
+    );
+    if (result.rowCount !== 1) return false;
+    emitOperational('driver_status_changed', { chofer_id: driver, estado: state, isOnline: online });
+    if (!online) emitOperational('driver_disconnected', { chofer_id: driver });
+    return true;
+  }
+
+  handle('update_location', role === 'chofer', async data => {
+    if (!own(data) || !states.includes(data.estado)) return false;
+    const coordinates = data.lat != null && data.lng != null;
+    const lat = coordinates ? Number(data.lat) : null;
+    const lng = coordinates ? Number(data.lng) : null;
+    if (coordinates && (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)) return false;
+    if (driverDisconnectTimers[id]) clearTimeout(driverDisconnectTimers[id]);
+    delete driverDisconnectTimers[id];
+    connectedDrivers[socket.id] = id;
+    if (await hasRecoverySchema()) {
+      await db.query('UPDATE choferes SET estado = $2, is_online = $3, ultima_conexion = now() WHERE id = $1',
+        [id, data.estado, data.estado !== 'inactivo']);
+      const captured = data.gps_timestamp;
+      if (!coordinates || typeof captured !== 'number' || !Number.isFinite(captured) ||
+          captured <= 0 || captured > Date.now() + 5000) return true;
+      const updated = await db.query(
+        'UPDATE choferes SET lat = $2, lng = $3, gps_actualizado_en = $4 WHERE id = $1 AND (gps_actualizado_en IS NULL OR gps_actualizado_en < $4) RETURNING gps_actualizado_en',
+        [id, lat, lng, new Date(captured)]);
+      if (updated.rowCount) await publishLocation({ chofer_id: id, estado: data.estado, isOnline: data.estado !== 'inactivo', lat, lng, gps_actualizado_en: updated.rows[0].gps_actualizado_en });
+      return true;
     }
-
-    connectedDrivers[socket.id] = data.chofer_id;
-
-    // 1. Emitir a todos (Operador y otros) al instante solo si trae coordenadas reales o si ya tiene ubicación
-    const hasCoords = data.lat != null && data.lng != null && !isNaN(parseFloat(data.lat)) && !isNaN(parseFloat(data.lng));
-    const safeLat = hasCoords ? parseFloat(data.lat) : null;
-    const safeLng = hasCoords ? parseFloat(data.lng) : null;
-
-    if (hasCoords) {
-      socket.broadcast.emit('driver_location', {
-        ...data,
-        lat: safeLat,
-        lng: safeLng
-      });
+    await db.query(
+      'UPDATE choferes SET lat = COALESCE($1, lat), lng = COALESCE($2, lng), estado = $3, is_online = $4, ultima_conexion = now() WHERE id = $5',
+      [lat, lng, data.estado, data.estado !== 'inactivo', id]
+    );
+    if (coordinates) await publishLocation({ chofer_id: id, estado: data.estado, isOnline: data.estado !== 'inactivo', lat, lng });
+    return true;
+  });
+  handle('manual_disconnect', role === 'chofer', async data => own(data) && await setStatus(id, 'inactivo'));
+  handle('operator_set_driver_status', isOffice || role === 'chofer', data =>
+    isOffice ? setStatus(data.chofer_id, data.estado) : own(data) && setStatus(id, data.estado));
+  handle('toggle_espera', role === 'chofer', async data => {
+    if (!validId(data.viaje_id) || typeof data.en_espera !== 'boolean' || !Number.isFinite(data.minutos)) return false;
+    const result = await db.query(
+      "SELECT id, usuario_id FROM viajes WHERE id = $1 AND chofer_id = $2 AND estado IN ('en_camino','en_viaje','en_curso')",
+      [data.viaje_id, id]
+    );
+    if (!result.rowCount) return false;
+    if (await hasRecoverySchema()) {
+      const saved = await db.query(
+        "UPDATE viajes SET espera_minutos = COALESCE(espera_minutos, 0) + CASE WHEN NOT $3 AND espera_iniciada_en IS NOT NULL THEN GREATEST(0, floor(extract(epoch FROM (clock_timestamp() - espera_iniciada_en)) / 60))::integer ELSE 0 END, espera_iniciada_en = CASE WHEN $3 THEN COALESCE(espera_iniciada_en, clock_timestamp()) ELSE NULL END WHERE id = $1 AND chofer_id = $2 AND estado IN ('en_camino','en_viaje','en_curso') RETURNING espera_iniciada_en",
+        [data.viaje_id, id, data.en_espera]);
+      if (!saved.rowCount) return false;
     }
-    
-    // 2. Persistir en la base de datos respetando estado automático (libre vs ocupado) y sin pisar GPS real con coordenadas vacías
-    try {
-      if (data.estado === 'ocupado') {
-        await db.query(
-          "UPDATE choferes SET lat = COALESCE($1, lat), lng = COALESCE($2, lng), is_online = true, estado = 'ocupado', ultima_conexion = NOW() WHERE id = $3 OR dni = $4",
-          [safeLat, safeLng, data.chofer_id, data.dni]
-        );
-      } else if (data.isOnline) {
-        await db.query(
-          "UPDATE choferes SET lat = COALESCE($1, lat), lng = COALESCE($2, lng), is_online = true, estado = 'libre', ultima_conexion = NOW() WHERE id = $3 OR dni = $4",
-          [safeLat, safeLng, data.chofer_id, data.dni]
-        );
-      } else {
-        await db.query(
-          "UPDATE choferes SET lat = COALESCE($1, lat), lng = COALESCE($2, lng), is_online = false, estado = 'inactivo', ultima_conexion = NOW() WHERE id = $3 OR dni = $4",
-          [safeLat, safeLng, data.chofer_id, data.dni]
-        );
-      }
-    } catch (err) {
-      console.error('Error al persistir ubicación:', err);
-    }
+    emitOperational('toggle_espera', { viaje_id: data.viaje_id, pasajero_id: result.rows[0].usuario_id,
+      chofer_id: id, en_espera: data.en_espera, minutos: data.minutos });
+    return true;
   });
-
-  // Cuando un pasajero pide viaje directamente por socket (opcional)
-  socket.on('request_ride_direct', (data) => {
-    socket.broadcast.emit('new_ride_request', data);
-  });
-
-  // Eventos de comprobante de pago anticipado
-  socket.on('subir_comprobante', (data) => {
-    io.emit('comprobante_recibido', data);
-  });
-
-  socket.on('validar_comprobante', (data) => {
-    io.emit('comprobante_validado', data);
-  });
-
-  socket.on('toggle_espera', (data) => {
-    socket.broadcast.emit('toggle_espera', data);
-  });
-
-  socket.on('operator_set_driver_status', async (data) => {
-    try {
-      const isOnline = data.estado === 'libre' || data.estado === 'ocupado';
-      await db.query(
-        'UPDATE choferes SET estado = $1, is_online = $2, ultima_conexion = NOW() WHERE id = $3 OR dni = $4',
-        [data.estado, isOnline, data.chofer_id, data.chofer_id]
-      );
-      io.emit('driver_status_changed', { ...data, isOnline });
-      if (!isOnline) {
-        io.emit('driver_disconnected', { chofer_id: data.chofer_id });
-      }
-    } catch (e) {
-      console.error('Error al actualizar estado desde socket operador:', e);
-    }
-  });
-
-  // Desconexión manual explícita (cuando el chofer cierra sesión o toca Desconectar)
-  socket.on('manual_disconnect', async (data) => {
-    const chofer_id = data.chofer_id;
-    const dni = data.dni;
-    const numero_movil = data.movil || data.numero_movil;
-    if (chofer_id || dni || numero_movil) {
-      const parsedId = Number.isInteger(Number(chofer_id)) ? Number(chofer_id) : null;
-      try {
-        const result = await db.query(
-          "UPDATE choferes SET is_online = false, estado = 'inactivo', ultima_conexion = NOW() WHERE (id = $1 AND $1 IS NOT NULL) OR dni = $2 OR numero_movil = $3 RETURNING *",
-          [parsedId, String(dni || chofer_id || ''), String(numero_movil || '')]
-        );
-        const chofer = result.rows.length > 0 ? result.rows[0] : null;
-        const targetId = chofer ? chofer.id : chofer_id;
-        const targetDni = chofer ? chofer.dni : dni;
-        const targetMovil = chofer ? chofer.numero_movil : numero_movil;
-
-        if (targetId && driverDisconnectTimers[targetId]) {
-          clearTimeout(driverDisconnectTimers[targetId]);
-          delete driverDisconnectTimers[targetId];
-        }
-
-        io.emit('driver_disconnected', { 
-          chofer_id: targetId, 
-          dni: targetDni, 
-          movil: targetMovil, 
-          numero_movil: targetMovil 
-        });
-        io.emit('driver_status_changed', { 
-          chofer_id: targetId, 
-          dni: targetDni, 
-          numero_movil: targetMovil, 
-          estado: 'inactivo', 
-          isOnline: false 
-        });
-
-        for (const [sId, cId] of Object.entries(connectedDrivers)) {
-          if (cId == targetId || cId == targetDni) delete connectedDrivers[sId];
-        }
-      } catch (e) {
-        console.error('Error al desconectar chofer manualmente:', e);
-      }
-    }
-  });
+  for (const event of ['request_ride_direct', 'subir_comprobante', 'validar_comprobante']) {
+    handle(event, false); // These operations now run exclusively through authorized HTTP routes.
+  }
 
   // Desconexión de socket (posible pérdida transitoria de red, bloqueo o minimización)
   socket.on('disconnect', async () => {
-    console.log(`Socket desconectado: ${socket.id}`);
+
     const chofer_id = connectedDrivers[socket.id];
     if (chofer_id) {
       delete connectedDrivers[socket.id];
@@ -1771,27 +1632,26 @@ io.on('connection', (socket) => {
         try {
           // 1. REGLA FUNDAMENTAL: Si el chofer está en un viaje activo, NUNCA desconectarlo ni tocar su viaje.
           const checkTrip = await db.query(
-            "SELECT id FROM viajes WHERE chofer_id = $1 AND estado IN ('solicitado', 'en_camino', 'en_curso')",
+            "SELECT id FROM viajes WHERE chofer_id = $1 AND estado IN ('solicitado', 'en_camino', 'en_curso', 'en_viaje')",
             [chofer_id]
           );
           if (checkTrip.rows.length > 0) {
-            console.log(`Chofer ${chofer_id} tiene un viaje en curso. NUNCA se desconecta.`);
+
             return;
           }
 
           // 2. Si está ocupado (ej. viaje telefónico asignado por la base), tampoco desconectar.
           const checkStatus = await db.query("SELECT estado FROM choferes WHERE id = $1", [chofer_id]);
           if (checkStatus.rows.length > 0 && checkStatus.rows[0].estado === 'ocupado') {
-            console.log(`Chofer ${chofer_id} está ocupado con viaje de base. NO se desconecta.`);
+
             return;
           }
 
-          console.log(`Período de inactividad prolongado para chofer ${chofer_id}. Marcando como inactivo.`);
           await db.query("UPDATE choferes SET is_online = false, estado = 'inactivo', ultima_conexion = NOW() WHERE id = $1 OR dni = $2", [chofer_id, String(chofer_id)]);
-          io.emit('driver_disconnected', { chofer_id });
-          io.emit('driver_status_changed', { chofer_id, estado: 'inactivo', isOnline: false });
+          emitOperational('driver_disconnected', { chofer_id });
+          emitOperational('driver_status_changed', { chofer_id, estado: 'inactivo', isOnline: false });
         } catch (e) {
-          console.error('Error al desconectar chofer tras período de inactividad:', e);
+          logBackendError('Error al desconectar chofer tras período de inactividad:', e);
         } finally {
           delete driverDisconnectTimers[chofer_id];
         }
@@ -1811,16 +1671,16 @@ async function limpiarChoferesInactivos() {
         AND id NOT IN (
           SELECT chofer_id FROM viajes 
           WHERE chofer_id IS NOT NULL 
-            AND estado IN ('solicitado', 'en_camino', 'en_curso')
+            AND estado IN ('solicitado', 'en_camino', 'en_curso', 'en_viaje')
         )
       RETURNING id, dni, numero_movil;
     `;
     const res = await db.query(query);
     if (res.rows && res.rows.length > 0) {
       res.rows.forEach(ch => {
-        console.log(`[Auto-Cleanup] Chofer móvil #${ch.numero_movil} (ID: ${ch.id}) desconectado automáticamente por inactividad > 1 hora.`);
-        io.emit('driver_disconnected', { chofer_id: ch.id });
-        io.emit('driver_status_changed', {
+
+        emitOperational('driver_disconnected', { chofer_id: ch.id });
+        emitOperational('driver_status_changed', {
           chofer_id: ch.id,
           dni: ch.dni,
           numero_movil: ch.numero_movil,
@@ -1830,7 +1690,7 @@ async function limpiarChoferesInactivos() {
       });
     }
   } catch (err) {
-    console.error('Error en limpieza automática de choferes inactivos:', err);
+    logBackendError('Error en limpieza automática de choferes inactivos:', err);
   }
 }
 
@@ -1847,12 +1707,16 @@ server.listen(PORT, () => {
 // Toggle suspension for a driver
 app.post('/api/choferes/toggle-suspend', async (req, res) => {
   const { id, suspendido } = req.body;
+  if (!validId(id) || typeof suspendido !== 'boolean') {
+    return res.status(400).json({ success: false, error: 'Datos de suspensión inválidos' });
+  }
   try {
-    const result = await db.query('UPDATE choferes SET suspendido = $1 WHERE id = $2 RETURNING *', [suspendido, id]);
+    const result = await db.query('UPDATE choferes SET suspendido = $1 WHERE id = $2 RETURNING id, suspendido', [suspendido, id]);
     if (result.rows.length === 0) return res.status(404).json({ success: false, error: 'Chofer no encontrado' });
+    if (result.rows[0].suspendido) await sessions.revokeOwner('chofer', id);
     res.json({ success: true, chofer: result.rows[0] });
   } catch (error) {
-    console.error('Error toggling suspension:', error);
+    logBackendError('Error toggling suspension:', error);
     res.status(500).json({ success: false, error: 'Error del servidor' });
   }
 });
@@ -1873,13 +1737,14 @@ app.post('/api/choferes/:id/reset-password', async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Chofer no encontrado.' });
     }
+    await sessions.revokeOwner('chofer', safeId);
     res.json({
       success: true,
       message: 'Contraseña del chofer actualizada correctamente.',
       chofer: result.rows[0]
     });
   } catch (error) {
-    console.error('Error restableciendo clave del chofer:', error);
+    logBackendError('Error restableciendo clave del chofer:', error);
     res.status(500).json({ success: false, error: 'Error interno al cambiar la contraseña.' });
   }
 });
@@ -1920,6 +1785,7 @@ app.put('/api/choferes/:id', async (req, res) => {
     if (nueva_clave && String(nueva_clave).trim().length >= 4) {
       const hashed = await bcrypt.hash(String(nueva_clave).trim(), 10);
       await db.query('UPDATE choferes SET clave = $1 WHERE id = $2', [hashed, safeId]);
+      await sessions.revokeOwner('chofer', safeId);
     }
 
     // Si viene la foto base64, la actualizamos, si no, mantenemos la existente.
@@ -1943,7 +1809,7 @@ app.put('/api/choferes/:id', async (req, res) => {
           vehiculo_foto_url = COALESCE($16, vehiculo_foto_url),
           carnet_foto_url = COALESCE($17, carnet_foto_url),
           tipo_chofer = $18
-      WHERE id = $19 RETURNING *
+      WHERE id = $19 RETURNING id, nombre, apellido, numero_movil, estado
     `;
     const values = [
       nombre, 
@@ -1960,20 +1826,19 @@ app.put('/api/choferes/:id', async (req, res) => {
       safeFechaNacimiento, 
       vehiculo_color || null, 
       foto_perfil_base64 || null, 
-      foto_dni_base64 || null, 
-      foto_auto_base64 || null,
-      foto_carnet_base64 || null,
+      await attachments.save(foto_dni_base64), 
+      await attachments.save(foto_auto_base64),
+      await attachments.save(foto_carnet_base64),
       safeTipoChofer,
       safeId
     ];
 
     const result = await db.query(updateQuery, values);
     if (result.rows.length === 0) return res.status(404).json({ success: false, error: 'Chofer no encontrado' });
-    const updatedChofer = { ...result.rows[0] };
-    delete updatedChofer.clave;
-    res.json({ success: true, chofer: updatedChofer });
+    res.json({ success: true, chofer: result.rows[0] });
   } catch (error) {
-    console.error('Error actualizando chofer:', error);
-    res.status(500).json({ success: false, error: error.message || 'Error del servidor' });
+    if (error.status === 400 || error.status === 503) return res.status(error.status).json({ success: false, error: error.message });
+    logBackendError('Error actualizando chofer:', error);
+    res.status(500).json({ success: false, error: 'Error del servidor' });
   }
 });

@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "Radio Taxis Alberdi - Chofer",
+    "name": "Alberdi Chofer",
     "slug": "app-chofer",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo-alberdi.png",
+    "icon": "./assets/alberdi-icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
@@ -16,6 +16,7 @@
       }
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "package": "com.radiotaxisalberdi.chofer",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
@@ -28,25 +29,21 @@
         "POST_NOTIFICATIONS"
       ],
       "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyBTsDYbXBONhz4OlA4dXEVvav16bkIQ2to"
-        }
+        "googleMaps": {}
       },
       "adaptiveIcon": {
-        "backgroundColor": "#1e442c",
-        "foregroundImage": "./assets/android-icon-foreground.png"
+        "backgroundColor": "#0b1320",
+        "foregroundImage": "./assets/alberdi-adaptive-foreground.png"
       }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/alberdi-icon.png"
     },
     "plugins": [
       "expo-status-bar",
       [
         "react-native-maps",
-        {
-          "androidGoogleMapsApiKey": "AIzaSyBTsDYbXBONhz4OlA4dXEVvav16bkIQ2to"
-        }
+        {}
       ],
       [
         "expo-location",
@@ -76,6 +73,15 @@
             "image": "./assets/splash-icon.png",
             "backgroundColor": "#1e442c"
           }
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/oferta-alberdi.wav"
+          ]
         }
       ]
     ],

@@ -1,7 +1,8 @@
+import { apiFetch } from '../session';
+import { API_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, useColorScheme } from 'react-native';
 
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
 
 export default function ResumenScreen({ route, navigation }) {
   const chofer = route?.params?.chofer || { id: null };
@@ -13,7 +14,7 @@ export default function ResumenScreen({ route, navigation }) {
 
   useEffect(() => {
     if (chofer.id) {
-      fetch(`${API_URL}/api/finanzas/chofer/${chofer.id}`)
+      apiFetch(`${API_URL}/api/finanzas/chofer/${chofer.id}`)
         .then(res => res.json())
         .then(data => {
           if (data.success) {

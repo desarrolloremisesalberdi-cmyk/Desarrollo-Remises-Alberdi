@@ -1,13 +1,10 @@
+import { API_URL, SUPPORT_PHONE } from '../config';
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import { useLocation, useParams } from 'react-router-dom';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
-import { io } from 'socket.io-client';
 import { Shield, Phone, MessageSquare, Car, MapPin, CheckCircle, Navigation, Clock, AlertCircle } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
-
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
-const socket = io(API_URL);
 
 // Icono personalizado para el Móvil / Taxi
 const taxiIcon = new L.DivIcon({
@@ -67,85 +64,80 @@ const destIcon = new L.DivIcon({
 });
 
 // Componente para recentrar el mapa cuando se mueve el chofer
-function MapAutoCenter({ center }) {
+function MapAutoCenter({ center, follow, onMove }) {
   const map = useMap();
+  useMapEvents({ dragstart: onMove });
+  const [lat, lng] = center || [];
   useEffect(() => {
-    if (center && center[0] && center[1]) {
-      map.panTo(center, { animate: true, duration: 1 });
+    if (follow && Number.isFinite(lat) && Number.isFinite(lng)) {
+      map.panTo([lat, lng], { animate: true, duration: 1 });
     }
-  }, [center, map]);
+  }, [lat, lng, follow, map]);
   return null;
 }
 
 export default function PublicTracking() {
+  const [follow, setFollow] = useState(true);
   const { viajeId } = useParams();
-  const [searchParams] = useSearchParams();
-
-  const origenParam = searchParams.get('origen') || '';
-  const destinoParam = searchParams.get('destino') || '';
+  const { hash } = useLocation();
+  const token = viajeId === 'compartido' && /^[A-Za-z0-9_-]{43}$/.test(hash.slice(1)) ? hash.slice(1) : null;
+  const origenParam = '';
+  const destinoParam = '';
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [viaje, setViaje] = useState(null);
   const [choferLoc, setChoferLoc] = useState(null);
-  const [estadoViaje, setEstadoViaje] = useState('en_camino'); // en_camino, en_curso, finalizado
-
-  // Cargar datos iniciales del viaje
-  const fetchTripData = async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/viajes/${viajeId}/track`);
-      const data = await res.json();
-      if (data.success && data.viaje) {
-        setViaje(data.viaje);
-        setEstadoViaje(data.viaje.estado || 'en_camino');
-        if (data.viaje.chofer && data.viaje.chofer.lat && data.viaje.chofer.lng) {
-          setChoferLoc([parseFloat(data.viaje.chofer.lat), parseFloat(data.viaje.chofer.lng)]);
-        }
-      } else {
-        // Si no se encuentra en DB pero tenemos params, fallback visual
-        if (!viaje) {
-          setError(data.error || 'Viaje no encontrado');
-        }
-      }
-    } catch (e) {
-      console.log('Error fetching tracking data:', e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [estadoViaje, setEstadoViaje] = useState('en_camino');
 
   useEffect(() => {
-    fetchTripData();
-    const interval = setInterval(fetchTripData, 5000);
+    const controller = new AbortController();
+    let timer;
+    setViaje(null);
+    setChoferLoc(null);
+    setError(null);
+    setLoading(Boolean(token));
+    if (!token) {
+      setError('Este enlace de seguimiento ya no es válido.');
+      return;
+    }
 
-    // Escuchar ubicación del chofer por sockets en tiempo real
-    socket.on('driver_location', (data) => {
-      if (viaje?.chofer?.id && (data.chofer_id === viaje.chofer.id || data.dni === viaje.chofer.dni)) {
-        if (data.lat && data.lng) {
-          setChoferLoc([parseFloat(data.lat), parseFloat(data.lng)]);
+    async function refresh() {
+      try {
+        const response = await fetch(API_URL + '/api/seguridad/seguimiento', {
+          headers: { Authorization: 'Bearer ' + token },
+          cache: 'no-store', signal: controller.signal,
+        });
+        if (!response.ok) {
+          setViaje(null);
+          setChoferLoc(null);
+          setError('El seguimiento ya no está disponible.');
+          return;
         }
+        const { viaje: active } = await response.json();
+        if (controller.signal.aborted) return;
+        setViaje(active);
+        setError(null);
+        setEstadoViaje(active.estado === 'en_viaje' ? 'en_curso' : active.estado);
+        setChoferLoc(!active.ubicacion_desactualizada && active.vehiculo_lat != null && active.vehiculo_lng != null
+          ? [Number(active.vehiculo_lat), Number(active.vehiculo_lng)] : null);
+      } catch {
+        if (controller.signal.aborted) return;
+        setViaje(null);
+        setChoferLoc(null);
+        setError('Se perdió la conexión con el seguimiento.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-    });
+      timer = setTimeout(refresh, 5000);
+    }
 
-    socket.on('ride_started', (data) => {
-      if (data.viaje_id === viajeId || (viaje && data.pasajero_id === viaje.usuario_id)) {
-        setEstadoViaje('en_curso');
-      }
-    });
-
-    socket.on('ride_finished', (data) => {
-      if (data.viaje_id === viajeId || (viaje && data.pasajero_id === viaje.usuario_id)) {
-        setEstadoViaje('finalizado');
-      }
-    });
-
+    void refresh();
     return () => {
-      clearInterval(interval);
-      socket.off('driver_location');
-      socket.off('ride_started');
-      socket.off('ride_finished');
+      controller.abort();
+      clearTimeout(timer);
     };
-  }, [viajeId, viaje?.chofer?.id]);
+  }, [token]);
 
   const defaultCenter = choferLoc || 
     (viaje?.origen_lat ? [viaje.origen_lat, viaje.origen_lng] : [-33.044167, -61.168056]);
@@ -182,6 +174,15 @@ export default function PublicTracking() {
 
   const statusBadge = getStatusBadge();
   const chofer = viaje?.chofer;
+
+  if (loading || error || !viaje) {
+    return (
+      <main style={{ background: '#0f172a', color: '#f8fafc', minHeight: '100vh', padding: 24 }}>
+        <h1>Radio Taxis Alberdi</h1>
+        <p role={error ? 'alert' : 'status'}>{error || 'Cargando seguimiento…'}</p>
+      </main>
+    );
+  }
 
   return (
     <div style={{
@@ -250,6 +251,10 @@ export default function PublicTracking() {
           style={{ width: '100%', height: '100%' }}
           zoomControl={false}
         >
+          <MapAutoCenter center={choferLoc} follow={follow} onMove={() => setFollow(false)} />
+          {viaje.ruta?.coordinates?.length > 1 && (
+            <Polyline positions={viaje.ruta.coordinates.map(({ lat, lng }) => [lat, lng])} pathOptions={{ color: '#38bdf8', weight: 5 }} />
+          )}
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -266,7 +271,6 @@ export default function PublicTracking() {
                   </div>
                 </Popup>
               </Marker>
-              <MapAutoCenter center={choferLoc} />
             </>
           )}
 
@@ -294,6 +298,10 @@ export default function PublicTracking() {
             </Marker>
           )}
         </MapContainer>
+        {!follow && choferLoc && (
+          <button type="button" onClick={() => setFollow(true)}
+            style={{ position: 'absolute', top: 14, right: 14, zIndex: 500 }}>Volver al taxi</button>
+        )}
 
         {/* Tarjeta Flotante Inferior de Información y Seguridad */}
         <div style={{
@@ -331,7 +339,10 @@ export default function PublicTracking() {
               marginBottom: 14,
               boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
             }}>
-              {statusBadge.text}
+              {statusBadge.text}{viaje.ubicacion_desactualizada ? " · Ubicación desactualizada" : ""}
+              {viaje.ruta && (
+                <span> · {viaje.ruta.simulated ? 'Ruta simulada · ' : ''}{(viaje.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(viaje.ruta.durationSeconds / 60)} min</span>
+              )}
             </div>
 
             {/* Datos del Chofer y Vehículo */}
@@ -425,7 +436,7 @@ export default function PublicTracking() {
                 Llamar a Central
               </a>
               <a
-                href="https://api.whatsapp.com/send?phone=5493464555555&text=Hola%20Radio%20Taxi%20Alberdi,%20estoy%20siguiendo%20un%20viaje%20en%20vivo"
+                href={`https://api.whatsapp.com/send?phone=${SUPPORT_PHONE}&text=Hola%20Radio%20Taxi%20Alberdi,%20estoy%20siguiendo%20un%20viaje%20en%20vivo`}
                 target="_blank"
                 rel="noreferrer"
                 style={{

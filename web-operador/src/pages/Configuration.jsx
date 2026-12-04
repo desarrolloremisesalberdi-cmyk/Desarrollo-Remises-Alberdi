@@ -1,7 +1,33 @@
+import { apiFetch } from '../session';
+import { API_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Settings, Save } from 'lucide-react';
 
 export default function Configuration() {
+  const [coverage, setCoverage] = useState(null);
+  const [coverageMessage, setCoverageMessage] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch(API_URL + '/api/cobertura', { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (data?.cobertura && !controller.signal.aborted) setCoverage(data.cobertura); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+  async function saveCoverage(event) {
+    event.preventDefault();
+    setCoverageMessage('');
+    try {
+      const values = Object.fromEntries(['lat', 'lng', 'radiusKm'].map(key => [key, Number(coverage[key])]));
+      const response = await apiFetch(API_URL + '/api/cobertura', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values),
+      });
+      const result = await response.json();
+      setCoverageMessage(response.ok ? 'Cobertura guardada.' : result.error || 'No se pudo guardar la cobertura.');
+    } catch {
+      setCoverageMessage('No se pudo contactar al servidor.');
+    }
+  }
   const [tarifas, setTarifas] = useState({
     bajada_bandera_diurna: '',
     precio_100m_diurna: '',
@@ -27,7 +53,7 @@ export default function Configuration() {
 
   const fetchDestinos = async () => {
     try {
-      const res = await fetch('https://desarrollo-remises-alberdi.onrender.com/api/destinos_fijos');
+      const res = await apiFetch(`${API_URL}/api/destinos_fijos`);
       const data = await res.json();
       if (data.success) {
         setDestinos(data.destinos);
@@ -40,7 +66,7 @@ export default function Configuration() {
   const fetchTarifas = async () => {
     setLoading(true);
     try {
-      const res = await fetch('https://desarrollo-remises-alberdi.onrender.com/api/tarifas');
+      const res = await apiFetch(`${API_URL}/api/tarifas`);
       const data = await res.json();
       if (data.success && data.tarifas) {
         setTarifas({
@@ -70,7 +96,7 @@ export default function Configuration() {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch('https://desarrollo-remises-alberdi.onrender.com/api/tarifas', {
+      const res = await apiFetch(`${API_URL}/api/tarifas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(tarifas)
@@ -92,7 +118,7 @@ export default function Configuration() {
     e.preventDefault();
     if (!nuevoDestino.nombre || !nuevoDestino.precio) return;
     try {
-      const res = await fetch('https://desarrollo-remises-alberdi.onrender.com/api/destinos_fijos', {
+      const res = await apiFetch(`${API_URL}/api/destinos_fijos`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nuevoDestino)
@@ -110,7 +136,7 @@ export default function Configuration() {
   const handleDeleteDestino = async (id) => {
     if (!window.confirm('¿Eliminar destino?')) return;
     try {
-      const res = await fetch(`https://desarrollo-remises-alberdi.onrender.com/api/destinos_fijos/${id}`, { method: 'DELETE' });
+      const res = await apiFetch(`${API_URL}/api/destinos_fijos/${id}`, { method: 'DELETE' });
       const data = await res.json();
       if (data.success) {
         setDestinos(destinos.filter(d => d.id !== id));
@@ -123,7 +149,7 @@ export default function Configuration() {
   const handleUpdateDestino = async (id, nombre, precio) => {
     if (!nombre || !precio) return;
     try {
-      const res = await fetch(`https://desarrollo-remises-alberdi.onrender.com/api/destinos_fijos/${id}`, {
+      const res = await apiFetch(`${API_URL}/api/destinos_fijos/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nombre, precio })
@@ -145,6 +171,19 @@ export default function Configuration() {
       <header>
         <h1><Settings size={28} style={{ marginRight: 10, verticalAlign: 'middle' }} /> Configuración del Sistema</h1>
       </header>
+      {coverage && (
+        <form onSubmit={saveCoverage} className="card">
+          <h2>Cobertura del servicio</h2>
+          {Object.entries({ lat: 'Latitud', lng: 'Longitud', radiusKm: 'Radio geográfico en km' }).map(([key, label]) => (
+            <label key={key}>{label}
+              <input type="number" step="any" required disabled={!coverage.editable} value={coverage[key]}
+                onChange={event => setCoverage(previous => ({ ...previous, [key]: event.target.value }))} />
+            </label>
+          ))}
+          {coverage.editable && <button type="submit" className="btn">Guardar cobertura</button>}
+          {coverageMessage && <p role="status">{coverageMessage}</p>}
+        </form>
+      )}
 
       <form onSubmit={handleSave} className="finance-summary" style={{ display: 'block', maxWidth: '800px', background: '#1f2937', padding: '20px', borderRadius: '12px' }}>
         <h2 style={{ marginBottom: '20px', borderBottom: '1px solid #374151', paddingBottom: '10px' }}>Modificar Tarifas</h2>
@@ -220,7 +259,13 @@ export default function Configuration() {
                 </>
               ) : (
                 <>
-                  <span>{d.nombre_destino}</span>
+                  <span>
+                    {d.nombre_destino}
+                    {(d.lat == null || String(d.lat).trim() === '' || !Number.isFinite(Number(d.lat)) || Math.abs(Number(d.lat)) > 90 ||
+                        d.lng == null || String(d.lng).trim() === '' || !Number.isFinite(Number(d.lng)) || Math.abs(Number(d.lng)) > 180) && (
+                      <small style={{ display: 'block', color: '#fbbf24' }}>Faltan coordenadas para cotizar</small>
+                    )}
+                  </span>
                   <span>
                     <b style={{ marginRight: '15px' }}>${d.precio_fijo}</b>
                     <button onClick={() => setEditingDestino({ id: d.id, nombre: d.nombre_destino, precio: d.precio_fijo })} style={{ background: '#3b82f6', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '5px', cursor: 'pointer', marginRight: '5px' }}>✎</button>

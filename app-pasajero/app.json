@@ -1,40 +1,37 @@
 {
   "expo": {
-    "name": "Radio Taxis Alberdi - Pasajero",
+    "name": "Alberdi Pasajero",
     "slug": "app-pasajero",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo-alberdi.png",
+    "icon": "./assets/alberdi-icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "package": "com.radiotaxisalberdi.pasajero",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION"
       ],
       "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyBTsDYbXBONhz4OlA4dXEVvav16bkIQ2to"
-        }
+        "googleMaps": {}
       },
       "adaptiveIcon": {
-        "backgroundColor": "#1e442c",
-        "foregroundImage": "./assets/android-icon-foreground.png"
+        "backgroundColor": "#0a0a0a",
+        "foregroundImage": "./assets/alberdi-adaptive-foreground.png"
       }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/alberdi-icon.png"
     },
     "plugins": [
       "expo-status-bar",
       [
         "react-native-maps",
-        {
-          "androidGoogleMapsApiKey": "AIzaSyBTsDYbXBONhz4OlA4dXEVvav16bkIQ2to"
-        }
+        {}
       ],
       [
         "expo-location",
@@ -63,7 +60,9 @@
             "backgroundColor": "#1e442c"
           }
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-notifications"
     ],
     "extra": {
       "eas": {

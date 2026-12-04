@@ -17,6 +17,16 @@
       "android": {
         "buildType": "app-bundle"
       }
+    },
+    "laboratorio-push": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "ALBERDI_ANDROID_LAB": "true",
+        "EXPO_PUBLIC_ALBERDI_ENV": "test",
+        "EXPO_PUBLIC_ALBERDI_ALLOW_PRODUCTION": "false",
+        "EXPO_PUBLIC_ALBERDI_API_URL": "http://127.0.0.1:3000"
+      }
     }
   },
   "submit": {

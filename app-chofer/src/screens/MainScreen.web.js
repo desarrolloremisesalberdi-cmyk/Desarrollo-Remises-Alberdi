@@ -1,17 +1,25 @@
+import AdvertisementBanner from '../AdvertisementBanner';
+import { useRouteAnchor } from '../use-route-anchor';
+import { RoutePreview } from '../RoutePreview';
+import { useActiveTrip } from '../use-active-trip';
+import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
+import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, Alert, useColorScheme, Image } from 'react-native';
 import { io } from 'socket.io-client';
 import { obtenerRutaGuiada, calcularEstadoNavegacionEnVivo, formatearDistancia, calcularDistanciaMetros } from '../utils/guidedNavigation';
 
-const API_URL = 'https://desarrollo-remises-alberdi.onrender.com';
-const socket = io(API_URL);
+const socket = attachSessionSocket(io(API_URL, { autoConnect: false, auth: callback => callback({ token: sessionToken() }) }));
 
 export default function MainScreen({ route, navigation }) {
+  const [panelReducido, setPanelReducido] = useState(false);
   // Estado automático: el chofer inicia siempre como LIBRE (isOnline = true) y pasa a OCUPADO solo con un viaje activo
   const [isOnline, setIsOnline] = useState(true); 
   const [viajeTelefonicoActivo, setViajeTelefonicoActivo] = useState(false);
   const [incomingRide, setIncomingRide] = useState(null);
   const [activeTrip, setActiveTrip] = useState(null);
+  const [driverGps, setDriverGps] = useState(null);
+  const [tripQuote, setTripQuote] = useState(null);
   const [location, setLocation] = useState(() => route?.params?.initialLocation || { latitude: -33.044167, longitude: -61.168056 });
   const [mapCenter, setMapCenter] = useState(() => route?.params?.initialLocation || { latitude: -33.044167, longitude: -61.168056 });
   const [confirmadoJubilado, setConfirmadoJubilado] = useState(false);
@@ -65,6 +73,7 @@ export default function MainScreen({ route, navigation }) {
             movil: chofer.numero_movil || '14',
             lat: latitude,
             lng: longitude,
+              gps_timestamp: position.timestamp,
             isOnline: isOnline,
             estado: ocupado ? 'ocupado' : 'libre',
             foto_url: chofer.foto_url || null
@@ -95,6 +104,26 @@ export default function MainScreen({ route, navigation }) {
   const activeTripRef = useRef(activeTrip);
   const viajeTelefonicoRef = useRef(viajeTelefonicoActivo);
 
+  useActiveTrip(socket, ({ viaje, chofer: gps }) => {
+    setDriverGps(gps || null);
+    const pendiente = viaje?.estado === 'solicitado';
+    if (viaje && Object.hasOwn(viaje, 'espera_iniciada_en')) {
+      setEnEspera(Boolean(viaje.espera_iniciada_en));
+      if (viaje.espera_iniciada_en) setMinutosEspera(Math.max(0, Math.floor((Date.now() - Date.parse(viaje.espera_iniciada_en)) / 60000)) + (viaje.espera_minutos || 0));
+    }
+    setIncomingRide(pendiente ? { ...viaje, chofer_destinado_id: viaje.oferta_chofer_id } : null);
+    setActiveTrip(previous => {
+      if (!viaje || pendiente) return null;
+      const estado = viaje.estado === 'en_curso' ? 'en_viaje' : viaje.estado;
+      return { ...(previous?.id === viaje.id ? previous : {}), ...viaje, estado };
+    });
+  });
+
+  useEffect(() => onSessionLost(() => navigation.replace('Login')), [navigation]);
+  useEffect(() => {
+    socket.connect();
+    return () => socket.disconnect();
+  }, []);
   useEffect(() => { locationRef.current = location; }, [location]);
   useEffect(() => { mapCenterRef.current = mapCenter; }, [mapCenter]);
   useEffect(() => { isOnlineRef.current = isOnline; }, [isOnline]);
@@ -104,7 +133,7 @@ export default function MainScreen({ route, navigation }) {
   const cargarRecaudacionHoy = async () => {
     if (!chofer?.id) return;
     try {
-      const res = await fetch(`${API_URL}/api/finanzas/chofer/${chofer.id}`);
+      const res = await apiFetch(`${API_URL}/api/finanzas/chofer/${chofer.id}`);
       const data = await res.json();
       if (data.success && Array.isArray(data.viajes)) {
         const hoyStr = new Date().toDateString();
@@ -120,6 +149,26 @@ export default function MainScreen({ route, navigation }) {
     cargarRecaudacionHoy();
   }, [chofer?.id]);
 
+
+  const quoteTripId = activeTrip?.id || incomingRide?.id;
+  useEffect(() => {
+    const controller = new AbortController();
+    setTripQuote(null);
+    if (quoteTripId) {
+      apiFetch(API_URL + '/api/viajes/estimacion', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viaje_id: quoteTripId }), signal: controller.signal,
+      }).then(response => response.ok ? response.json() : null).then(payload => {
+        if (!controller.signal.aborted) setTripQuote(payload);
+      }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [quoteTripId]);
+
+  const routeAnchor = useRouteAnchor(activeTrip, driverGps, guidedRoute);
+  const gpsLat = routeAnchor?.lat ?? null;
+  const gpsLng = routeAnchor?.lng ?? null;
+
   // Calcular ruta guiada calle por calle automáticamente cuando se acepta un viaje o comienza el recorrido
   useEffect(() => {
     if (!activeTrip) {
@@ -130,8 +179,13 @@ export default function MainScreen({ route, navigation }) {
       return;
     }
 
-    const startLat = locationRef.current ? locationRef.current.latitude : -33.044167;
-    const startLng = locationRef.current ? locationRef.current.longitude : -61.168056;
+    if (gpsLat == null || gpsLng == null) {
+      setGuidedRoute(null);
+      setNavStatus(null);
+      return;
+    }
+    const startLat = gpsLat;
+    const startLng = gpsLng;
 
     const goingToDestination =
       activeTrip.estado === 'en_viaje' &&
@@ -143,7 +197,7 @@ export default function MainScreen({ route, navigation }) {
     const targetLat = goingToDestination ? Number(activeTrip.destino_lat) : Number(activeTrip.origen_lat);
     const targetLng = goingToDestination ? Number(activeTrip.destino_lng) : Number(activeTrip.origen_lng);
     const targetLabel = goingToDestination
-      ? 'el destino del pasajero'
+      ? (activeTrip.destino_direccion || 'el destino del pasajero')
       : (activeTrip.origen_direccion ? activeTrip.origen_direccion : 'la ubicación del pasajero');
 
     if (!targetLat || !targetLng || isNaN(targetLat) || isNaN(targetLng)) return;
@@ -151,6 +205,7 @@ export default function MainScreen({ route, navigation }) {
     let cancelled = false;
     (async () => {
       const ruta = await obtenerRutaGuiada(startLat, startLng, targetLat, targetLng, targetLabel);
+      if (!cancelled && !ruta) { setGuidedRoute(null); setNavStatus(null); }
       if (!cancelled && ruta) {
         setGuidedRoute(ruta);
         setNavStepIndex(1);
@@ -166,7 +221,7 @@ export default function MainScreen({ route, navigation }) {
     return () => {
       cancelled = true;
     };
-  }, [activeTrip?.id, activeTrip?.estado]);
+  }, [activeTrip?.id, activeTrip?.estado, gpsLat, gpsLng]);
 
   // Actualizar las indicaciones ("En 200 m gire a la derecha...") en tiempo real a medida que el chofer avanza con el GPS
   useEffect(() => {
@@ -210,42 +265,7 @@ export default function MainScreen({ route, navigation }) {
     });
 
     // Escuchar solicitudes de viaje nuevas
-    socket.on('new_ride_request', async (viaje) => {
-      if (viajeTelefonicoRef.current || activeTripRef.current) {
-        return; // Chofer ocupado en otro viaje
-      }
-      if (viaje.chofer_destinado_id && String(viaje.chofer_destinado_id) !== String(chofer.id)) {
-        return; // Asignado a otro chofer
-      }
 
-      // Si por alguna razón no tiene origen_direccion o es genérico, intentar geocodificar de inmediato
-      if (!viaje.origen_direccion || viaje.origen_direccion === 'Mi ubicación actual' || viaje.origen_direccion.trim() === '' || String(viaje.origen_direccion).startsWith('-')) {
-        if (viaje.origen_lat && viaje.origen_lng) {
-          try {
-            const nomRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${viaje.origen_lat}&lon=${viaje.origen_lng}&format=json`);
-            if (nomRes.ok) {
-              const nomData = await nomRes.json();
-              if (nomData && nomData.address) {
-                const addr = nomData.address;
-                const calle = addr.road || addr.pedestrian || addr.suburb || '';
-                const altura = addr.house_number ? ` ${addr.house_number}` : '';
-                const barrio = addr.neighbourhood || addr.suburb ? ` (${addr.neighbourhood || addr.suburb})` : '';
-                const ciudad = addr.city || addr.town || addr.village || 'Casilda';
-                if (calle) {
-                  viaje.origen_direccion = `${calle}${altura}${barrio}, ${ciudad}`;
-                } else if (nomData.display_name) {
-                  viaje.origen_direccion = nomData.display_name.split(',').slice(0, 3).join(',').trim();
-                }
-              }
-            }
-          } catch (e) {
-            console.error('Error reverse geocoding en app-chofer:', e);
-          }
-        }
-      }
-
-      setIncomingRide(viaje);
-    });
 
     // Escuchar cambios de estado enviados por el Operador o la Base
     socket.on('driver_status_changed', (data) => {
@@ -277,8 +297,7 @@ export default function MainScreen({ route, navigation }) {
 
     socket.on('ride_cancelled', (data) => {
       const isCurrentTrip = activeTripRef.current && String(activeTripRef.current.id) === String(data.viaje_id);
-      const isAssignedDriver = data.chofer_id && String(data.chofer_id) === String(chofer.id);
-      if (isCurrentTrip || isAssignedDriver) {
+      if (isCurrentTrip) {
         setActiveTrip(null);
         setIncomingRide(null);
         setConfirmadoJubilado(false);
@@ -292,7 +311,6 @@ export default function MainScreen({ route, navigation }) {
     });
 
     return () => {
-      socket.off('new_ride_request');
       socket.off('driver_status_changed');
       socket.off('ride_cancelled');
     };
@@ -407,6 +425,7 @@ export default function MainScreen({ route, navigation }) {
               movil: chofer.numero_movil || '14',
               lat: latitude,
               lng: longitude,
+              gps_timestamp: position.timestamp,
               isOnline: !ocupado,
               estado: ocupado ? 'ocupado' : 'libre',
               foto_url: chofer.foto_url || null
@@ -446,6 +465,7 @@ export default function MainScreen({ route, navigation }) {
               movil: chofer.numero_movil || '14',
               lat: latitude,
               lng: longitude,
+              gps_timestamp: position.timestamp,
               isOnline: !ocupado,
               estado: ocupado ? 'ocupado' : 'libre',
               foto_url: chofer.foto_url || null
@@ -486,7 +506,7 @@ export default function MainScreen({ route, navigation }) {
 
   const cerrarSesion = async () => {
     try {
-      await fetch(`${API_URL}/api/choferes/logout`, {
+      await apiFetch(`${API_URL}/api/choferes/logout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -510,6 +530,8 @@ export default function MainScreen({ route, navigation }) {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem('chofer_user');
     }
+
+    await clearSession().catch(() => {});
     navigation.replace('Login');
   };
 
@@ -585,7 +607,7 @@ export default function MainScreen({ route, navigation }) {
     if (!chofer.id || !incomingRide) return;
 
     try {
-      const response = await fetch(`${API_URL}/api/viajes/accept`, {
+      const response = await apiFetch(`${API_URL}/api/viajes/accept`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -614,7 +636,7 @@ export default function MainScreen({ route, navigation }) {
   const rechazarViaje = async () => {
     if (incomingRide && incomingRide.id && chofer.id) {
       try {
-        await fetch(`${API_URL}/api/viajes/reject`, {
+        await apiFetch(`${API_URL}/api/viajes/reject`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -632,7 +654,7 @@ export default function MainScreen({ route, navigation }) {
   const empezarRecorrido = async () => {
     if (!activeTrip) return;
     try {
-      const response = await fetch(`${API_URL}/api/viajes/start`, {
+      const response = await apiFetch(`${API_URL}/api/viajes/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -692,7 +714,7 @@ export default function MainScreen({ route, navigation }) {
     if (!activeTrip) return;
     try {
       if (esperaIntervalId) clearInterval(esperaIntervalId);
-      const response = await fetch(`${API_URL}/api/viajes/finish`, {
+      const response = await apiFetch(`${API_URL}/api/viajes/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -723,7 +745,7 @@ export default function MainScreen({ route, navigation }) {
     if (!window.confirm('¿Estás seguro de que deseas cancelar este viaje? Volverás automáticamente al estado LIBRE.')) return;
     try {
       if (esperaIntervalId) clearInterval(esperaIntervalId);
-      await fetch(`${API_URL}/api/viajes/cancel`, {
+      await apiFetch(`${API_URL}/api/viajes/cancel`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -772,7 +794,7 @@ export default function MainScreen({ route, navigation }) {
     }
 
     try {
-      await fetch(`${API_URL}/api/choferes/set-status`, {
+      await apiFetch(`${API_URL}/api/choferes/set-status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatePayload)
@@ -787,7 +809,7 @@ export default function MainScreen({ route, navigation }) {
   const handleRequestManualClose = async () => {
     if (!activeTrip) return;
     try {
-      const response = await fetch(`${API_URL}/api/viajes/request-manual-close`, {
+      const response = await apiFetch(`${API_URL}/api/viajes/request-manual-close`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ viaje_id: activeTrip.id })
@@ -805,7 +827,7 @@ export default function MainScreen({ route, navigation }) {
   };
 
   const mapEmbedUrl = useMemo(() => {
-    const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
+    const apiKey = GOOGLE_MAPS_API_KEY || '';
     if (activeTrip && guidedRoute) {
       const oLat = guidedRoute.origenLat || mapCenter?.latitude || -33.044167;
       const oLng = guidedRoute.origenLng || mapCenter?.longitude || -61.168056;
@@ -826,17 +848,35 @@ export default function MainScreen({ route, navigation }) {
     mapCenter?.longitude
   ]);
 
+  async function confirmarLlegada(puntoAlternativo = false) {
+    try {
+      const response = await apiFetch(`${API_URL}/api/viajes/confirmar-llegada`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viaje_id: activeTrip.id, punto_alternativo_confirmado: puntoAlternativo }),
+      });
+      const result = await response.json();
+      if (result.success) {
+        setActiveTrip(previous => previous?.id === activeTrip.id ? { ...previous, llegada_confirmada_en: result.llegada } : previous);
+      } else {
+        alert(result.error || 'No se pudo confirmar la llegada.');
+      }
+    } catch {
+      alert('Volvé a intentar al recuperar la conexión.');
+    }
+  }
+
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       <View style={[styles.mapPlaceholder, { backgroundColor: theme.cardBg, position: 'relative', overflow: 'hidden' }]}>
-        <iframe 
+        {guidedRoute?.coordinates?.length > 1 ? <RoutePreview coordinates={guidedRoute.coordinates} simulated={guidedRoute.simulated} /> : (<iframe 
           title="Mapa de Casilda"
           src={mapEmbedUrl}
           style={{ width: '100%', height: '100%', border: 0 }}
-        />
+        />)}
 
         {/* Marcador visual de Mi Taxi sobre el mapa web */}
-        <View style={{
+        {!guidedRoute && (!activeTrip || gpsLat != null) && <View style={{
           position: 'absolute',
           top: '50%',
           left: '50%',
@@ -877,14 +917,14 @@ export default function MainScreen({ route, navigation }) {
             shadowOpacity: 0.9,
             shadowRadius: 6
           }} />
-        </View>
+        </View>}
 
         {/* Botón flotante para pedir / actualizar ubicación en PC */}
         <TouchableOpacity
           onPress={solicitarUbicacionWeb}
           style={{
             position: 'absolute',
-            top: 20,
+            top: 68,
             right: 20,
             backgroundColor: '#1e293b',
             borderColor: '#3b82f6',
@@ -1090,11 +1130,29 @@ export default function MainScreen({ route, navigation }) {
       )}
 
       <View style={[styles.bottomCard, { backgroundColor: theme.cardBg, paddingBottom: 40 }]}>
+        <AdvertisementBanner visible={!activeTrip && !incomingRide && !viajeTelefonicoActivo && !isOnline} />
         {/* Barra superior estilo bottom-sheet */}
-        <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', alignSelf: 'center', marginBottom: 12 }} />
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: !panelReducido }}
+          onPress={() => setPanelReducido(value => !value)} style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 8 }}>
+          <Text style={{ color: '#f8fafc', fontWeight: '700' }}>{panelReducido ? 'Expandir panel' : 'Reducir panel'}</Text>
+        </TouchableOpacity>
+        {tripQuote?.estimacion && (
+          <Text style={{ color: '#f8fafc', marginBottom: 6 }}>
+            {tripQuote.ruta.simulated ? 'Ruta simulada · ' : ''}{(tripQuote.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(tripQuote.ruta.durationSeconds / 60)} min ·  ${tripQuote.estimacion.amount.toLocaleString('es-AR')} ARS estimados
+          </Text>
+        )}
+        {activeTrip && !guidedRoute && (
+          <Text style={{ color: '#f8fafc', marginBottom: 6 }}>{gpsLat == null || gpsLng == null ? 'Esperando una posición GPS reciente.' : 'Ruta guiada no disponible.'}</Text>
+        )}
+        {activeTrip && (
+          <View style={{ marginBottom: 8 }}>
+            {!panelReducido && activeTrip.origen_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Origen: {activeTrip.origen_direccion}</Text>}
+            {activeTrip.destino_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Destino: {activeTrip.destino_direccion}</Text>}
+          </View>
+        )}
 
         {/* Tarjeta Ejecutiva de Resumen del Turno */}
-        <View style={{
+        {!panelReducido && (<View style={{
           backgroundColor: 'rgba(255, 255, 255, 0.03)',
           borderWidth: 1,
           borderColor: 'rgba(255, 255, 255, 0.08)',
@@ -1130,7 +1188,7 @@ export default function MainScreen({ route, navigation }) {
               {(activeTrip || viajeTelefonicoActivo) ? '● Ocupado (En Viaje)' : '● Libre (Automático)'}
             </Text>
           </View>
-        </View>
+        </View>)}
         
         {viajeTelefonicoActivo ? (
           <View style={{ width: '100%', alignItems: 'center' }}>
@@ -1208,8 +1266,18 @@ export default function MainScreen({ route, navigation }) {
                 📍 En camino al domicilio del pasajero
               </Text>
               <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
-                Al llegar y subir el pasajero, presiona el botón para iniciar el viaje al destino.
+                {activeTrip.destino_direccion ? `Destino: ${activeTrip.destino_direccion}. ` : ''}Al llegar y subir el pasajero, presiona el botón para iniciar el viaje al destino.
               </Text>
+              {activeTrip.oferta_aceptada_en && !activeTrip.llegada_confirmada_en && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 6 }}>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => void confirmarLlegada()} style={{ padding: 10 }}>
+                    <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Confirmar llegada</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => { if (window.confirm('¿Acordaste con el pasajero encontrarse en este punto cercano?')) void confirmarLlegada(true); }} style={{ padding: 10 }}>
+                    <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Punto acordado</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
 
             <TouchableOpacity 
@@ -1357,8 +1425,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   bottomCard: {
-    position: 'absolute',
-    bottom: 0,
+    flexShrink: 0,
+    maxHeight: '72%',
+    overflow: 'auto',
     width: '100%',
     paddingHorizontal: 20,
     paddingTop: 12,

@@ -1,22 +1,14 @@
-require('dotenv').config();
-const { Pool } = require('pg');
+const { loadEnvironment, deployment, databaseConfig } = require('./environment');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: {
-    rejectUnauthorized: false
-  }
-});
+function createDatabase(env, mode) {
+  const options = databaseConfig(env, mode);
+  const { Pool } = require('pg');
+  return new Pool(options);
+}
 
-pool.connect((err, client, release) => {
-  if (err) {
-    console.error('Error conectando a Supabase (PostgreSQL):', err.stack);
-  } else {
-    console.log('Conexión exitosa a Supabase!');
-  }
-  if (release) release();
-});
+function createMaintenanceDatabase() {
+  const env = loadEnvironment();
+  return createDatabase(env, deployment(env, { maintenance: true }));
+}
 
-module.exports = {
-  query: (text, params) => pool.query(text, params),
-};
+module.exports = { createDatabase, createMaintenanceDatabase };

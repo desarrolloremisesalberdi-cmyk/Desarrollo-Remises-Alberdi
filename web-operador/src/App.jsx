@@ -1,3 +1,5 @@
+import { attachSessionSocket, apiFetch, closeSession, keepSession, onSessionLost, sessionToken } from './session';
+import { API_URL } from './config';
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
@@ -11,17 +13,19 @@ import NewUser from './pages/NewUser';
 import Finances from './pages/Finances';
 
 
-const socket = io('https://desarrollo-remises-alberdi.onrender.com');
+const socket = attachSessionSocket(io(API_URL, { autoConnect: false, auth: callback => callback({ token: sessionToken() }) }));
 
 function DashboardMap() {
   const [activeDrivers, setActiveDrivers] = useState({});
 
   useEffect(() => {
+    let refreshVersion = 0;
     const cargarChoferes = () => {
-      fetch('https://desarrollo-remises-alberdi.onrender.com/api/choferes')
+      const version = ++refreshVersion;
+      apiFetch(`${API_URL}/api/choferes`)
         .then(res => res.json())
         .then(data => {
-          if (data.success && Array.isArray(data.choferes)) {
+          if (version === refreshVersion && data.success && Array.isArray(data.choferes)) {
             setActiveDrivers((prev) => {
               const dict = { ...prev };
               data.choferes.forEach(ch => {
@@ -35,6 +39,8 @@ function DashboardMap() {
                   nombre: `${ch.nombre || ''} ${ch.apellido || ''}`.trim(),
                   lat: ch.lat != null ? ch.lat : existing.lat,
                   lng: ch.lng != null ? ch.lng : existing.lng,
+                  gps_actualizado_en: ch.gps_actualizado_en,
+                  viaje_activo: ch.viaje_activo,
                   isOnline: Boolean(ch.is_online),
                   estado: ch.estado || (ch.is_online ? 'libre' : 'inactivo'),
                   foto_url: ch.foto_url || existing.foto_url
@@ -50,6 +56,8 @@ function DashboardMap() {
     // 1. Cargar al iniciar, al reconectar socket y sincronizar cada 15 segundos entre todas las PCs abiertas
     cargarChoferes();
     const syncInterval = setInterval(cargarChoferes, 15000);
+    const travelEvents = ['ride_accepted', 'ride_started', 'ride_finished', 'ride_cancelled'];
+    for (const event of travelEvents) socket.on(event, cargarChoferes);
     socket.on('connect', cargarChoferes);
 
     // 2. Escuchar pulsos en tiempo real
@@ -136,7 +144,9 @@ function DashboardMap() {
     });
 
     return () => {
+      refreshVersion++;
       clearInterval(syncInterval);
+      for (const event of travelEvents) socket.off(event, cargarChoferes);
       socket.off('connect', cargarChoferes);
       socket.off('driver_location');
       socket.off('driver_disconnected');
@@ -166,7 +176,7 @@ function DashboardMap() {
     });
 
     try {
-      await fetch('https://desarrollo-remises-alberdi.onrender.com/api/choferes/set-status', {
+      await apiFetch(`${API_URL}/api/choferes/set-status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chofer_id: choferId, estado: nuevoEstado, origen: origen })
@@ -264,6 +274,8 @@ function DashboardMap() {
                     <strong>Móvil #{driver.movil}</strong><br/>
                     <span style={{ fontWeight: 'bold', color: isLibre ? '#10b981' : '#ef4444' }}>{statusText}</span><br/>
                     <span style={{ fontSize: 12, color: '#666' }}>DNI: {driver.dni}</span>
+                    {driver.viaje_activo && <div>Viaje {driver.viaje_activo.estado.replaceAll('_', ' ')}{driver.viaje_activo.destino_direccion ? ` · ${driver.viaje_activo.destino_direccion}` : ''}</div>}
+                    {(!driver.gps_actualizado_en || Date.now() - Date.parse(driver.gps_actualizado_en) > 60000) && <div>Ubicación desactualizada</div>}
 
                     <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {isLibre ? (
@@ -280,7 +292,7 @@ function DashboardMap() {
                             fontSize: 12
                           }}
                         >
-                          📞 Asignar Viaje Telefónico
+                          📞 Marcar ocupado por llamada
                         </button>
                       ) : (
                         <button
@@ -334,6 +346,7 @@ function DashboardMap() {
 }
 
 import Configuration from './pages/Configuration';
+import Advertising from './pages/Advertising';
 import PublicTracking from './pages/PublicTracking';
 import { Settings as SettingsIcon } from 'lucide-react';
 
@@ -348,7 +361,11 @@ function Layout({ children }) {
       setManualCloseRequest(data);
     };
     socket.on('manual_close_requested', handleManualClose);
-    return () => socket.off('manual_close_requested', handleManualClose);
+    socket.connect();
+    return () => {
+      socket.off('manual_close_requested', handleManualClose);
+      socket.disconnect();
+    };
   }, []);
 
   const handleForceClose = async () => {
@@ -357,7 +374,7 @@ function Layout({ children }) {
       return;
     }
     try {
-      const response = await fetch('https://desarrollo-remises-alberdi.onrender.com/api/viajes/force-close', {
+      const response = await apiFetch(`${API_URL}/api/viajes/force-close`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -423,19 +440,59 @@ function Layout({ children }) {
           <li><Link to="/choferes" className={location.pathname === '/choferes' ? 'active' : ''}><Car /> {!isCollapsed && "Choferes"}</Link></li>
           <li><Link to="/finanzas" className={location.pathname === '/finanzas' ? 'active' : ''}><DollarSign /> {!isCollapsed && "Finanzas"}</Link></li>
           <li><Link to="/configuracion" className={location.pathname === '/configuracion' ? 'active' : ''}><SettingsIcon /> {!isCollapsed && "Configuración"}</Link></li>
+          <li><Link to="/publicidad" className={location.pathname === '/publicidad' ? 'active' : ''}>Publicidad</Link></li>
         </ul>
+        <button type="button" className="btn" onClick={() => void closeSession()}>Cerrar sesión</button>
       </nav>
       {children}
     </div>
   );
 }
 
+function OperatorAccess({ children }) {
+  const [ready, setReady] = useState(Boolean(sessionToken()));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => onSessionLost(() => setReady(false)), []);
+  const submit = async event => {
+    event.preventDefault();
+    if (busy) return;
+    const values = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      const response = await apiFetch(API_URL + '/api/seguridad/sesion', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo: 'operador', identificador: values.get('email'), clave: values.get('clave') }),
+      });
+      if (!response.ok) throw new Error('No se pudo iniciar sesión.');
+      const data = await response.json();
+      if (!['operador', 'administrador'].includes(data.perfil?.rol)) throw new Error('Acceso denegado');
+      keepSession(data.session);
+      setReady(true);
+    } catch { setError('No se pudo iniciar sesión.'); }
+    finally { setBusy(false); }
+  };
+  if (ready) return children;
+  return (
+    <main className="page-container">
+      <form onSubmit={submit}>
+        <h1>Radio Taxis Alberdi</h1>
+        <label>Correo <input name="email" type="email" autoComplete="username" required /></label>
+        <label>Contraseña <input name="clave" type="password" autoComplete="current-password" required /></label>
+        <button type="submit" className="btn btn-primary" disabled={busy}>Ingresar</button>
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </main>
+  );
+}
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/track/:viajeId" element={<PublicTracking />} />
         <Route path="/*" element={
+          <OperatorAccess>
           <Layout>
             <Routes>
               <Route path="/" element={<DashboardMap />} />
@@ -443,8 +500,10 @@ export default function App() {
               <Route path="/nuevo-usuario" element={<NewUser />} />
               <Route path="/finanzas" element={<Finances />} />
               <Route path="/configuracion" element={<Configuration />} />
+              <Route path="/publicidad" element={<Advertising />} />
             </Routes>
           </Layout>
+          </OperatorAccess>
         } />
       </Routes>
     </BrowserRouter>
