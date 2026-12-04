@@ -126,7 +126,7 @@ if (simulatedPush) {
 }
 io.of('/seguridad').use(sessions.authenticateSocket);
 io.use(sessions.authenticateSocket);
-const { installOperationalAccess, validId, withoutReceipt } = require('./operational-access');
+const { installOperationalAccess, validId, validEntityId, sameId, withoutReceipt } = require('./operational-access');
 installOperationalAccess(app, { db, sessions });
 require('./advertisements').installAdvertisements(app, db, validId);
 
@@ -138,7 +138,7 @@ const attachments = createPrivateAttachments({
 });
 
 app.get('/api/choferes/:id/documentos', async (req, res) => {
-  if (!validId(req.params.id)) return res.status(404).json({ success: false });
+  if (!validEntityId(req.params.id)) return res.status(404).json({ success: false });
   const { rows } = await db.query(
     'SELECT dni_foto_url, carnet_foto_url, vehiculo_foto_url FROM choferes WHERE id = $1', [req.params.id]
   );
@@ -207,7 +207,7 @@ app.get('/', (req, res) => {
     config.links[name].replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')));
 });
 
-app.use('/api/maps', require('./maps-lookup').createMapsLookup(env));
+app.use('/api/maps', require('./maps-lookup').createMapsLookup());
 
 // Registro de Pasajero
 app.post('/api/users/register', async (req, res) => {
@@ -405,10 +405,10 @@ app.post('/api/viajes/request', transactional(async (req, res) => {
       if (!quote) return res.status(409).json({ success: false, error: 'La cotización ya no coincide o venció. Volvé a calcularla.' });
       costo_fijo = quote.fixedPrice;
     }
-    const candidate = validId(chofer_destinado_id) ? chofer_destinado_id : null;
+    const candidate = validEntityId(chofer_destinado_id) ? chofer_destinado_id : null;
     if (chofer_destinado_id && !candidate) return res.status(400).json({ success: false, error: 'Móvil inválido' });
     const eligible = await db.query(
-      "SELECT id FROM choferes WHERE ($1::uuid IS NULL OR id = $1) AND is_online AND estado = 'libre' AND suspendido IS NOT TRUE AND NOT EXISTS (SELECT 1 FROM viajes v WHERE v.chofer_id = choferes.id AND v.estado IN ('en_camino','en_viaje','en_curso')) ORDER BY ultima_conexion DESC NULLS LAST LIMIT 1 FOR UPDATE",
+      "SELECT id FROM choferes WHERE id = COALESCE($1, id) AND is_online AND estado = 'libre' AND suspendido IS NOT TRUE AND NOT EXISTS (SELECT 1 FROM viajes v WHERE v.chofer_id = choferes.id AND v.estado IN ('en_camino','en_viaje','en_curso')) ORDER BY ultima_conexion DESC NULLS LAST LIMIT 1 FOR UPDATE",
       [candidate]
     );
     chofer_destinado_id = eligible.rows[0]?.id;
@@ -1346,7 +1346,7 @@ app.post('/api/viajes/estimacion', async (req, res) => {
   let from = routePoint(body.origen), to = routePoint(body.destino);
   let passenger = req.identity.id, fixedId = body.destino_fijo_id ?? null;
   if (req.identity.role === 'chofer') {
-    if (!validId(body.viaje_id)) return res.status(400).json({ success: false });
+    if (!validEntityId(body.viaje_id)) return res.status(400).json({ success: false });
     const { rows: [trip] } = await db.query(
       `SELECT * FROM viajes WHERE id = $1 AND ((chofer_id = $2 AND estado IN ('en_camino','en_viaje','en_curso'))
        OR (oferta_chofer_id = $2 AND estado = 'solicitado' AND oferta_vence_en > clock_timestamp()))`, [body.viaje_id, req.identity.id]);
@@ -1539,10 +1539,10 @@ io.on('connection', (socket) => {
     });
   }
 
-  const own = data => !data.chofer_id || data.chofer_id === id;
+  const own = data => !data.chofer_id || sameId(data.chofer_id, id);
   const states = ['libre', 'ocupado', 'inactivo'];
   async function setStatus(driver, state) {
-    if (!validId(driver) || !states.includes(state)) return false;
+    if (!validEntityId(driver) || !states.includes(state)) return false;
     const online = state !== 'inactivo';
     const result = await db.query(
       'UPDATE choferes SET estado = $1, is_online = $2, ultima_conexion = now() WHERE id = $3',
@@ -1586,7 +1586,7 @@ io.on('connection', (socket) => {
   handle('operator_set_driver_status', isOffice || role === 'chofer', data =>
     isOffice ? setStatus(data.chofer_id, data.estado) : own(data) && setStatus(id, data.estado));
   handle('toggle_espera', role === 'chofer', async data => {
-    if (!validId(data.viaje_id) || typeof data.en_espera !== 'boolean' || !Number.isFinite(data.minutos)) return false;
+    if (!validEntityId(data.viaje_id) || typeof data.en_espera !== 'boolean' || !Number.isFinite(data.minutos)) return false;
     const result = await db.query(
       "SELECT id, usuario_id FROM viajes WHERE id = $1 AND chofer_id = $2 AND estado IN ('en_camino','en_viaje','en_curso')",
       [data.viaje_id, id]
@@ -1697,7 +1697,7 @@ server.listen(PORT, () => {
 // Toggle suspension for a driver
 app.post('/api/choferes/toggle-suspend', async (req, res) => {
   const { id, suspendido } = req.body;
-  if (!validId(id) || typeof suspendido !== 'boolean') {
+  if (!validEntityId(id) || typeof suspendido !== 'boolean') {
     return res.status(400).json({ success: false, error: 'Datos de suspensión inválidos' });
   }
   try {

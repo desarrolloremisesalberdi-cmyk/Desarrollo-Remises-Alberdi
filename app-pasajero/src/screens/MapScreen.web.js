@@ -6,7 +6,7 @@ import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, sessionHead
 import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
 import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
+import { Linking, View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import { io } from 'socket.io-client';
 
@@ -404,11 +404,8 @@ export default function MapScreen({ route, navigation }) {
     if (!direccion || !direccion.trim()) return null;
     const query = direccion.trim();
     try {
-      const dirCompleta = query.toLowerCase().includes('casilda') 
-        ? query 
-        : `${query}, Casilda, Santa Fe, Argentina`;
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(dirCompleta)}&key=${GOOGLE_MAPS_API_KEY}`;
-      const res = await fetch(url);
+      const url = `${API_URL}/api/maps/geocode/json?address=${encodeURIComponent(query)}`;
+      const res = await apiFetch(url);
       const data = await res.json();
       if (data.status === 'OK' && data.results && data.results.length > 0) {
         const item = data.results[0];
@@ -437,38 +434,7 @@ export default function MapScreen({ route, navigation }) {
         setCoordsOrigen({ lat: latitude, lng: longitude });
         setUsandoUbicacionActual(true);
 
-        let direccionTexto = 'Mi ubicación actual';
-        try {
-          const apiKey = GOOGLE_MAPS_API_KEY;
-          const res = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${apiKey}&language=es`);
-          const data = await res.json();
-          if (data.status === 'OK' && data.results && data.results.length > 0) {
-            direccionTexto = data.results[0].formatted_address;
-          }
-        } catch (e) {
-          console.log('Reverse geocode error:', e);
-        }
-
-        if (direccionTexto === 'Mi ubicación actual') {
-          try {
-            const nomRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`);
-            if (nomRes.ok) {
-              const nomData = await nomRes.json();
-              if (nomData && nomData.address) {
-                const addr = nomData.address;
-                const calle = addr.road || addr.pedestrian || addr.suburb || '';
-                const altura = addr.house_number ? ` ${addr.house_number}` : '';
-                const ciudad = addr.city || addr.town || addr.village || 'Casilda';
-                if (calle) {
-                  direccionTexto = `${calle}${altura}, ${ciudad}`;
-                } else if (nomData.display_name) {
-                  direccionTexto = nomData.display_name.split(',').slice(0, 3).join(',').trim();
-                }
-              }
-            }
-          } catch (e) {}
-        }
-
+        const direccionTexto = 'Mi ubicación actual';
         setOrigenTexto(direccionTexto);
         if (origenRef.current) {
           origenRef.current.setAddressText(direccionTexto);
@@ -983,7 +949,7 @@ export default function MapScreen({ route, navigation }) {
                         setCoordsOrigen({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                       }}
                       query={{
-                        key: GOOGLE_MAPS_API_KEY,
+
                         language: 'es',
                         components: 'country:ar',
                         location: CASILDA_LOCATION,
@@ -996,7 +962,9 @@ export default function MapScreen({ route, navigation }) {
                         headers: sessionHeaders(),
                       }}
                       styles={googlePlacesStyles}
+                        enablePoweredByContainer={false}
                     />
+                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
 
                   <View style={{ zIndex: 10 }}>
@@ -1013,7 +981,7 @@ export default function MapScreen({ route, navigation }) {
                         setCoordsDestino({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                       }}
                       query={{
-                        key: GOOGLE_MAPS_API_KEY,
+
                         language: 'es',
                         components: 'country:ar',
                         location: CASILDA_LOCATION,
@@ -1026,7 +994,9 @@ export default function MapScreen({ route, navigation }) {
                         headers: sessionHeaders(),
                       }}
                       styles={googlePlacesStyles}
+                        enablePoweredByContainer={false}
                     />
+                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
                 </View>
               </View>
@@ -1311,10 +1281,12 @@ export default function MapScreen({ route, navigation }) {
                         onPress={(data, details = null) => {
                           setCoordsOrigenSim({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                         }}
-                        query={{ key: GOOGLE_MAPS_API_KEY, language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
+                        query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         requestUrl={{ url: `${API_URL}/api/maps`, useOnPlatform: 'web', headers: sessionHeaders() }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
+                        enablePoweredByContainer={false}
                       />
+                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
 
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
@@ -1325,10 +1297,12 @@ export default function MapScreen({ route, navigation }) {
                         onPress={(data, details = null) => {
                           setCoordsDestinoSim({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                         }}
-                        query={{ key: GOOGLE_MAPS_API_KEY, language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
+                        query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         requestUrl={{ url: `${API_URL}/api/maps`, useOnPlatform: 'web', headers: sessionHeaders() }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
+                        enablePoweredByContainer={false}
                       />
+                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
                     
                     {(!coordsOrigenSim && !coordsOrigen) || (!coordsDestinoSim && !coordsDestino) ? (

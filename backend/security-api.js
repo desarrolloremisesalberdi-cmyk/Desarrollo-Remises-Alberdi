@@ -6,7 +6,7 @@ const loginQueries = {
   operador: 'SELECT id, clave, rol FROM operadores WHERE lower(email) = lower($1) AND activo LIMIT 2'
 };
 const roles = ['pasajero', 'chofer', 'operador', 'administrador'];
-const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const { validEntityId } = require('./operational-access');
 const unavailable = { success: false, error: 'Servicio de seguridad no disponible' };
 const missing = { success: false, error: 'Recurso no disponible' };
 const badLogin = { success: false, error: 'Credenciales incorrectas' };
@@ -86,7 +86,7 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console
   }));
 
   app.get('/api/seguridad/viajes/:id', ...protectedRoute(roles, async (req, res) => {
-    if (!uuid.test(req.params.id)) return res.status(404).json(missing);
+    if (!validEntityId(req.params.id)) return res.status(404).json(missing);
     const { rows } = await db.query(
       'SELECT id, usuario_id, chofer_id, estado FROM viajes WHERE id = $1', [req.params.id]
     );
@@ -99,13 +99,13 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console
   }));
 
   app.post('/api/seguridad/viajes/:id/enlaces', ...protectedRoute(['pasajero'], async (req, res) => {
-    const link = uuid.test(req.params.id) && await links.issue(req.identity.id, req.params.id);
+    const link = validEntityId(req.params.id) && await links.issue(req.identity.id, req.params.id);
     if (!link) return res.status(404).json(missing);
     res.status(201).json({ success: true, enlace: link });
   }));
 
   app.post('/api/seguridad/viajes/:id/enlaces/revocar', ...protectedRoute(['pasajero'], async (req, res) => {
-    if (!uuid.test(req.params.id) || !await links.revoke(req.identity.id, req.params.id, req.body?.token)) {
+    if (!validEntityId(req.params.id) || !await links.revoke(req.identity.id, req.params.id, req.body?.token)) {
       return res.status(404).json(missing);
     }
     res.status(204).end();

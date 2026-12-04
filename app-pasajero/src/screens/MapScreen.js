@@ -197,10 +197,7 @@ export default function MapScreen({ route, navigation }) {
     if (!direccion || !direccion.trim()) return null;
     const query = direccion.trim();
     try {
-      const dirCompleta = query.toLowerCase().includes('casilda') 
-        ? query 
-        : `${query}, Casilda, Santa Fe, Argentina`;
-      const url = `${MAPS_LOOKUP_URL}/geocode/json?address=${encodeURIComponent(dirCompleta)}`;
+      const url = `${API_URL}/api/maps/geocode/json?address=${encodeURIComponent(query)}`;
       const res = await apiFetch(url);
       const data = await res.json();
       if (data.status === 'OK' && data.results && data.results.length > 0) {
@@ -213,14 +210,6 @@ export default function MapScreen({ route, navigation }) {
         };
       }
 
-      const expoRes = await Location.geocodeAsync(dirCompleta);
-      if (expoRes && expoRes.length > 0) {
-        return {
-          lat: expoRes[0].latitude,
-          lng: expoRes[0].longitude,
-          formattedAddress: query
-        };
-      }
     } catch (e) {
       console.warn('Error resolviendo geocodificación:', e);
     }
@@ -1285,6 +1274,7 @@ export default function MapScreen({ route, navigation }) {
                       }}
                       styles={googlePlacesStyles}
                     />
+                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
 
                   <View style={{ zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
@@ -1353,6 +1343,7 @@ export default function MapScreen({ route, navigation }) {
                       }}
                       styles={googlePlacesStyles}
                     />
+                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
                 </View>
               </View>
@@ -1905,6 +1896,7 @@ export default function MapScreen({ route, navigation }) {
                         query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                       />
+                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
 
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
@@ -1921,6 +1913,7 @@ export default function MapScreen({ route, navigation }) {
                         query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                       />
+                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
                     
                     {(!coordsOrigenSim && !coordsOrigen) || (!coordsDestinoSim && !coordsDestino) ? (

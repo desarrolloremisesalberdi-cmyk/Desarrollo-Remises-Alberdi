@@ -4,6 +4,12 @@ const all = [...participants, ...office];
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const validId = value => typeof value === 'string' && uuid.test(value);
 
+const validEntityId = value => validId(value) ||
+  ((typeof value === 'number' || (typeof value === 'string' && /^[1-9][0-9]{0,9}$/.test(value))) &&
+   Number.isInteger(Number(value)) && Number(value) > 0 && Number(value) <= 2147483647);
+const sameId = (left, right) => validEntityId(left) && validEntityId(right) &&
+  String(left).toLowerCase() === String(right).toLowerCase();
+
 function withoutReceipt(record) {
   if (!record) return record;
   const { comprobante_url, ...view } = record;
@@ -18,7 +24,7 @@ function installOperationalAccess(app, { db, sessions }) {
     });
   }
   const deny = (res, status = 404) => res.status(status).json({ success: false, error: 'Recurso no disponible' });
-  const self = (req, id) => req.identity.id === id;
+  const self = (req, id) => sameId(req.identity.id, id);
   const staff = req => office.includes(req.identity.role);
   const bindDriver = req => {
     if (req.body?.chofer_id && !self(req, req.body.chofer_id)) return false;
@@ -27,19 +33,18 @@ function installOperationalAccess(app, { db, sessions }) {
   };
   const trip = async (req, key, mode) => {
     const id = key || req.body?.viaje_id;
-    if (!validId(id)) return false;
+    if (!validEntityId(id)) return false;
     const { rows: [row] } = await db.query(
       'SELECT id, usuario_id, chofer_id, estado, oferta_chofer_id, oferta_vence_en > clock_timestamp() AS oferta_vigente FROM viajes WHERE id = $1', [id]
     );
     if (!row) return false;
     if (mode === 'offer') {
-      if (row.estado !== 'solicitado' || !row.oferta_vigente || row.oferta_chofer_id !== req.identity.id) return false;
-    } else if (!staff(req) && (req.identity.role === 'pasajero' ? row.usuario_id : row.chofer_id) !== req.identity.id) {
+      if (row.estado !== 'solicitado' || !row.oferta_vigente || !sameId(row.oferta_chofer_id, req.identity.id)) return false;
+    } else if (!staff(req) && !sameId(req.identity.role === 'pasajero' ? row.usuario_id : row.chofer_id, req.identity.id)) {
       return false;
     }
-    if (req.body && (req.body.chofer_id && req.body.chofer_id !==
-        (mode === 'offer' ? req.identity.id : row.chofer_id) ||
-        req.body.usuario_id && req.body.usuario_id !== row.usuario_id)) return false;
+    if (req.body && (req.body.chofer_id && !sameId(req.body.chofer_id, mode === 'offer' ? req.identity.id : row.chofer_id) ||
+        req.body.usuario_id && !sameId(req.body.usuario_id, row.usuario_id))) return false;
     if (req.method === 'POST') {
       req.body = { ...req.body, viaje_id: row.id, usuario_id: row.usuario_id,
         pasajero_id: row.usuario_id, chofer_id: mode === 'offer' ? req.identity.id : row.chofer_id,
@@ -60,7 +65,7 @@ function installOperationalAccess(app, { db, sessions }) {
   allow('GET', ['/api/choferes/cercanos'], ['pasajero', ...office]);
   allow('GET', ['/api/choferes', '/api/choferes/activos', '/api/finanzas/admin',
     '/api/choferes/:id/documentos'], office);
-  allow('GET', ['/api/maps/[a-z/]+'], all);
+  allow('GET', ['/api/maps/(?:geocode|place/(?:autocomplete|details))/json'], all);
   allow('POST', ['/api/choferes/register', '/api/choferes/toggle-suspend'], office);
   allow('POST', ['/api/tarifas', '/api/destinos_fijos', '/api/choferes/:id/reset-password'], ['administrador']);
   allow('PUT', ['/api/destinos_fijos/:id'], ['administrador']);
@@ -68,7 +73,7 @@ function installOperationalAccess(app, { db, sessions }) {
   allow('PUT', ['/api/choferes/:id'], office, req => !req.body?.nueva_clave || req.identity.role === 'administrador');
   allow('POST', ['/api/choferes/logout'], ['chofer'], bindDriver);
   allow('POST', ['/api/choferes/set-status'], ['chofer', ...office],
-    req => staff(req) ? validId(req.body?.chofer_id) : bindDriver(req));
+    req => staff(req) ? validEntityId(req.body?.chofer_id) : bindDriver(req));
   allow('GET', ['/api/finanzas/chofer/:id'], ['chofer', ...office], (req, id) => staff(req) || self(req, id));
   allow('GET', ['/api/viajes/pasajero/:id'], ['pasajero'], self);
   allow('GET', ['/api/viajes/activo'], participants);
@@ -114,4 +119,4 @@ function installOperationalAccess(app, { db, sessions }) {
   });
 }
 
-module.exports = { installOperationalAccess, validId, withoutReceipt };
+module.exports = { installOperationalAccess, validId, validEntityId, sameId, withoutReceipt };

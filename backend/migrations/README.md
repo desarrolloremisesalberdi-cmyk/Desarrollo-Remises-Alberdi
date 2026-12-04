@@ -73,3 +73,54 @@ En el primer arranque del clúster, el sandbox de Windows impidió a `pg_ctl` cr
 En el segundo ensayo local pasaron 18 comprobaciones HTTP. Incluyeron alta y acceso de pasajero y chofer, rechazo de registro duplicado y clave incorrecta, lectura y guardado de tarifas, solicitud, aceptación, inicio, finalización, seguimiento y liquidaciones. Un viaje ficticio con costo fijo y tres minutos de espera quedó finalizado con 5300,00 de importe, 795,00 de comisión y 300,00 de espera. Se observaron los eventos Socket.IO de solicitud, aceptación, inicio y cierre.
 
 Quedan pendientes recuperación y suspensión de punta a punta, validación de FK con huérfanos y decisiones sobre unicidad y referencias de calificaciones. Los SQL usan funciones y DDL estándar de PostgreSQL y no necesitan una extensión espacial. La ejecución en PostgreSQL 19.0 local no verifica la versión ni los roles, permisos y configuración de un futuro proyecto Supabase. Confirmar esos datos y repetir el ensayo en un proyecto independiente antes de considerar compatibilidad efectiva con esa infraestructura.
+## Corte de producción de Alberdi V2
+
+La copia aislada del respaldo de Supabase se ensayó el 4 de diciembre de 2026
+con PostgreSQL 19 en loopback. Se aplicaron 001 a 013 sobre las tablas operativas
+existentes y se comprobó igualdad de todas las columnas históricas de 8 choferes,
+12 pasajeros, 35 viajes y 2 tarifas. La FK de profiles hacia auth.users requiere
+el esquema administrado por Supabase y quedó fuera de la copia operativa.
+Las migraciones 005, 006 y 010 toman el tipo de la PK referenciada. Identificadores
+de operador, cotización, publicidad y solicitud continúan usando UUID.
+
+### Ventana y orden
+
+1. Confirmar aviso a los choferes y detener la recepción de solicitudes en los
+   clientes y el panel. Desactivar el despliegue automático de ambos servicios
+   durante el corte y registrar los identificadores de los despliegues vigentes.
+2. Verificar el proyecto Supabase de Alberdi y capturar un respaldo cifrado
+   actualizado. Comparar su inventario con producción y conservar el manifiesto
+   de tablas, secuencias, restricciones y objetos de Storage.
+3. Comprobar en la base que no quedan solicitudes o viajes activos. Ejecutar la
+   comprobación inmediatamente antes del cambio, con la admisión detenida.
+
+   ```sql
+   SELECT count(*) AS viajes_activos
+   FROM public.viajes
+   WHERE estado IN ('solicitado', 'en_camino', 'en_viaje', 'en_curso')
+      OR requiere_cierre_manual IS TRUE;
+   ```
+
+4. Verificar los orígenes HTTPS, el rol runtime y TLS con verificación del host.
+   Proveer el administrador V2 con un hash bcrypt por un canal protegido y
+   verificar el acceso. Verificar también el proveedor de rutas para el área,
+   el almacenamiento de adjuntos y el enlace público de seguimiento.
+5. Omitir 000. Ejecutar los archivos numerados 001 a 013 que falten, con
+   ON_ERROR_STOP, y registrar cada transacción completada. Detener el corte si
+   cambia un dato histórico o falla una restricción. Comparar filas existentes,
+   hashes de contraseña, IDs y secuencias con el respaldo inmediatamente anterior.
+6. Publicar el commit validado en main y desplegar primero el backend. Verificar
+   HTTPS, sesiones con IDs enteros, Socket.IO, búsqueda y rutas. Desplegar el panel
+   y verificar sesión de operador. Volver a habilitar admisión tras un viaje
+   controlado y distribuir las APK firmadas. Google Play queda fuera del corte.
+
+### Reversión
+
+Ante un fallo antes de reabrir admisión, mantener la ventana cerrada y restaurar
+los despliegues anteriores de Render junto con sus variables. Conservar el
+esquema aditivo si la versión anterior funciona con él. Una migración fallida
+revierte su propia transacción y las anteriores se identifican por el registro
+de la ventana. Si el problema exige restaurar datos, restaurar el respaldo primero
+en aislamiento, reconciliar cambios posteriores y validar el inventario antes
+de sustituir datos de producción. Si la admisión ya volvió a habilitarse,
+cerrarla nuevamente y respaldar los viajes nuevos antes de revertir.

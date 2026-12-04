@@ -35,7 +35,7 @@ function createSessions(db, disconnect = () => {}) {
   async function resolveDigest(digest) {
     if (!digest) return null;
     const result = await db.query(
-      `SELECT coalesce(s.pasajero_id, s.chofer_id, s.operador_id) AS id,
+      `SELECT coalesce(to_jsonb(s.pasajero_id), to_jsonb(s.chofer_id), to_jsonb(s.operador_id)) AS id,
               CASE WHEN s.pasajero_id IS NOT NULL THEN 'pasajero'
                    WHEN s.chofer_id IS NOT NULL THEN 'chofer' ELSE o.rol END AS role,
               s.vence_en AS "expiresAt"
