@@ -351,6 +351,19 @@ import PublicTracking from './pages/PublicTracking';
 import { Settings as SettingsIcon } from 'lucide-react';
 
 function Layout({ children }) {
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
+  const signOut = async () => {
+    setSigningOut(true);
+    setSignOutError('');
+    try {
+      await closeSession();
+    } catch {
+      setSignOutError('No se pudo cerrar la sesión. Volvé a intentarlo.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
   const location = useLocation();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [manualCloseRequest, setManualCloseRequest] = useState(null);
@@ -442,7 +455,8 @@ function Layout({ children }) {
           <li><Link to="/configuracion" className={location.pathname === '/configuracion' ? 'active' : ''}><SettingsIcon /> {!isCollapsed && "Configuración"}</Link></li>
           <li><Link to="/publicidad" className={location.pathname === '/publicidad' ? 'active' : ''}>Publicidad</Link></li>
         </ul>
-        <button type="button" className="btn" onClick={() => void closeSession()}>Cerrar sesión</button>
+        <button type="button" className="btn" onClick={signOut} disabled={signingOut}>Cerrar sesión</button>
+        {signOutError && <p role="alert">{signOutError}</p>}
       </nav>
       {children}
     </div>
@@ -451,9 +465,26 @@ function Layout({ children }) {
 
 function OperatorAccess({ children }) {
   const [ready, setReady] = useState(Boolean(sessionToken()));
+  const [checking, setChecking] = useState(!sessionToken());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => onSessionLost(() => setReady(false)), []);
+  useEffect(() => {
+    if (!checking) return;
+    const attempt = new AbortController();
+    apiFetch(API_URL + '/api/seguridad/navegador-operador', {
+      method: 'POST', credentials: 'include', signal: attempt.signal,
+    }).then(async response => {
+      if (!response.ok) return;
+      const data = await response.json();
+      if (attempt.signal.aborted || !['operador', 'administrador'].includes(data.perfil?.rol)) return;
+      keepSession(data.session);
+      setReady(true);
+    }).catch(() => {}).finally(() => {
+      if (!attempt.signal.aborted) setChecking(false);
+    });
+    return () => attempt.abort();
+  }, [checking]);
   const submit = async event => {
     event.preventDefault();
     if (busy) return;
@@ -462,8 +493,9 @@ function OperatorAccess({ children }) {
     setError('');
     try {
       const response = await apiFetch(API_URL + '/api/seguridad/sesion', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tipo: 'operador', identificador: values.get('email'), clave: values.get('clave') }),
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo: 'operador', identificador: values.get('email'), clave: values.get('clave'),
+          autorizarNavegador: values.has('autorizarNavegador') }),
       });
       if (!response.ok) throw new Error('No se pudo iniciar sesión.');
       const data = await response.json();
@@ -474,12 +506,14 @@ function OperatorAccess({ children }) {
     finally { setBusy(false); }
   };
   if (ready) return children;
+  if (checking) return <main className="page-container" role="status">Comprobando el acceso al panel…</main>;
   return (
     <main className="page-container">
       <form onSubmit={submit}>
         <h1>Radio Taxis Alberdi</h1>
         <label>Correo <input name="email" type="email" autoComplete="username" required /></label>
         <label>Contraseña <input name="clave" type="password" autoComplete="current-password" required /></label>
+        <label><input name="autorizarNavegador" type="checkbox" /> Autorizar este navegador durante 30 días</label>
         <button type="submit" className="btn btn-primary" disabled={busy}>Ingresar</button>
         {error && <p role="alert">{error}</p>}
       </form>

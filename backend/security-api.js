@@ -1,4 +1,4 @@
-const { bearerToken, isTripParticipant } = require('./session-store');
+const { bearerToken, isTripParticipant, trustedBrowserSeconds } = require('./session-store');
 
 const loginQueries = {
   pasajero: 'SELECT id, clave FROM usuarios WHERE dni = $1 OR lower(email) = lower($1) LIMIT 2',
@@ -11,7 +11,15 @@ const unavailable = { success: false, error: 'Servicio de seguridad no disponibl
 const missing = { success: false, error: 'Recurso no disponible' };
 const badLogin = { success: false, error: 'Credenciales incorrectas' };
 
-function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console }) {
+const browserCookie = '__Host-alberdi-operador';
+const cookieOptions = { secure: true, httpOnly: true, sameSite: 'none', partitioned: true, path: '/' };
+
+function readBrowserToken(req) {
+  return new RegExp('(?:^|;\\s*)' + browserCookie + '=([A-Za-z0-9_-]{43})(?=;|$)')
+    .exec(req.get('cookie') || '')?.[1];
+}
+
+function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, logger = console }) {
   const attempts = new Map();
   const fallback = bcrypt.hashSync(require('node:crypto').randomBytes(32).toString('hex'), 10);
 
@@ -48,7 +56,7 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console
   });
 
   app.post('/api/seguridad/sesion', run(async (req, res) => {
-    const { tipo, identificador, clave } = req.body || {};
+    const { tipo, identificador, clave, autorizarNavegador } = req.body || {};
     if (!Object.hasOwn(loginQueries, tipo) || typeof identificador !== 'string' ||
         !identificador.trim() || identificador.length > 255 ||
         typeof clave !== 'string' || !clave || Buffer.byteLength(clave) > 72) {
@@ -60,6 +68,11 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console
     const match = await bcrypt.compare(clave, account?.clave || fallback);
     if (!account?.clave || !match) return res.status(401).json(badLogin);
     const session = await sessions.issue(tipo, account.id);
+    if (tipo === 'operador' && autorizarNavegador === true && operatorOrigin && req.get('origin') === operatorOrigin) {
+      await sessions.forgetBrowser(readBrowserToken(req));
+      const token = await sessions.trustBrowser(account.id);
+      res.cookie(browserCookie, token, { ...cookieOptions, maxAge: trustedBrowserSeconds * 1000 });
+    }
     res.status(201).json({ success: true, session, perfil: { id: account.id, rol: account.rol || tipo } });
   }));
 
@@ -67,6 +80,16 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console
     // Express propagates errors from async middleware to the scoped error handler.
     return [sessions.requireRole(...allowed), run(handler)];
   }
+
+  app.post('/api/seguridad/navegador-operador', run(async (req, res) => {
+    if (!operatorOrigin || req.get('origin') !== operatorOrigin) return res.status(403).json({ success: false });
+    const identity = await sessions.resolveBrowser(readBrowserToken(req));
+    if (!identity || !['operador', 'administrador'].includes(identity.role)) {
+      return res.status(401).json({ success: false });
+    }
+    const session = await sessions.issue('operador', identity.id);
+    res.json({ success: true, session, perfil: { id: identity.id, rol: identity.role } });
+  }));
 
   app.get('/api/seguridad/sesion', ...protectedRoute(roles, async (req, res) => {
     const { id, role, expiresAt } = req.identity;
@@ -81,6 +104,11 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, logger = console
   }));
 
   app.post('/api/seguridad/sesion/cerrar', ...protectedRoute(roles, async (req, res) => {
+    if (operatorOrigin && req.get('origin') === operatorOrigin &&
+        ['operador', 'administrador'].includes(req.identity.role)) {
+      await sessions.forgetBrowser(readBrowserToken(req));
+      res.clearCookie(browserCookie, cookieOptions);
+    }
     await sessions.revoke(bearerToken(req));
     res.status(204).end();
   }));

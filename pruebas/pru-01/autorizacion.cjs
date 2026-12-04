@@ -85,6 +85,33 @@ boot().then(async port=>{
  }
  const owner=await passenger('titular'), other=await passenger('ajeno');
  const operator=await staff('operador'), administrator=await staff('administrador');
+ const operatorOrigin=new URL(env.OPERATOR_WEB_URL).origin;
+ const browserLogin=await realFetch(base+'/api/seguridad/sesion',{
+  method:'POST', headers:{Origin:operatorOrigin,'Content-Type':'application/json'},
+  body:JSON.stringify({tipo:'operador',identificador:'operador-'+nonce+'@example.test',clave:secret,autorizarNavegador:true})
+ });
+ assert.equal(browserLogin.status,201);
+ assert.equal(browserLogin.headers.get('access-control-allow-origin'),operatorOrigin);
+ assert.equal(browserLogin.headers.get('access-control-allow-credentials'),'true');
+ const setCookie=browserLogin.headers.get('set-cookie');
+ for(const attribute of ['HttpOnly','Secure','SameSite=None','Partitioned']) assert.ok(setCookie.includes(attribute));
+ const cookie=setCookie.split(';')[0];
+ const credential=cookie.split('=')[1];
+ await call('/api/seguridad/sesion',401,credential);
+ const restoreBrowser=(headers={})=>realFetch(base+'/api/seguridad/navegador-operador',{
+  method:'POST',headers:{Origin:operatorOrigin,...headers}
+ });
+ assert.equal((await restoreBrowser()).status,401);
+ assert.equal((await restoreBrowser({Origin:'https://example.test',Cookie:cookie})).status,403);
+ const browserRestore=await restoreBrowser({Cookie:cookie});
+ assert.equal(browserRestore.status,200);
+ const {session:browserSession}=await browserRestore.json();
+ await call('/api/seguridad/sesion',200,browserSession.token);
+ const signOut=await realFetch(base+'/api/seguridad/sesion/cerrar',{
+  method:'POST',headers:{Origin:operatorOrigin,Cookie:cookie,Authorization:'Bearer '+browserSession.token}
+ });
+ assert.equal(signOut.status,204);
+ assert.equal((await restoreBrowser({Cookie:cookie})).status,401);
  const simulatedDevice={dispositivo:crypto.randomUUID()};
  await call('/api/push/simulado/vincular',401,null,simulatedDevice);
  await call('/api/push/simulado/vincular',403,operator,simulatedDevice);

@@ -1,6 +1,7 @@
 const { createHash, randomBytes } = require('node:crypto');
 
 const lifetimeSeconds = 8 * 60 * 60;
+const trustedBrowserSeconds = 30 * 24 * 60 * 60;
 const owners = { pasajero: 'pasajero_id', chofer: 'chofer_id', operador: 'operador_id' };
 
 function tokenDigest(token) {
@@ -10,6 +11,10 @@ function tokenDigest(token) {
 
 function newToken() {
   return randomBytes(32).toString('base64url');
+}
+
+function browserDigest(token) {
+  return tokenDigest(token) ? createHash('sha256').update('panel-browser:' + token).digest('hex') : null;
 }
 
 function bearerToken(req) {
@@ -30,6 +35,20 @@ function createSessions(db, disconnect = () => {}) {
 
   async function resolve(token) {
     return resolveDigest(tokenDigest(token));
+  }
+
+  async function trustBrowser(operatorId) {
+    const token = newToken();
+    await db.query(
+      'INSERT INTO sesiones (token_digest, operador_id, vence_en) VALUES ($1, $2, now() + make_interval(secs => $3))',
+      [browserDigest(token), operatorId, trustedBrowserSeconds]
+    );
+    return token;
+  }
+
+  async function forgetBrowser(token) {
+    const digest = browserDigest(token);
+    if (digest) await db.query('UPDATE sesiones SET revocada_en = now() WHERE token_digest = $1 AND revocada_en IS NULL', [digest]);
   }
 
   async function resolveDigest(digest) {
@@ -106,7 +125,9 @@ function createSessions(db, disconnect = () => {}) {
     }
   }
 
-  return { issue, resolve, resolveDigest, revoke, revokeOwner, requireRole, authenticateSocket };
+  return { issue, resolve, resolveDigest, trustBrowser, forgetBrowser,
+    resolveBrowser: token => resolveDigest(browserDigest(token)),
+    revoke, revokeOwner, requireRole, authenticateSocket };
 }
 
 function isTripParticipant(identity, trip) {
@@ -116,4 +137,4 @@ function isTripParticipant(identity, trip) {
   ));
 }
 
-module.exports = { bearerToken, createSessions, isTripParticipant, newToken, tokenDigest };
+module.exports = { bearerToken, createSessions, isTripParticipant, newToken, tokenDigest, trustedBrowserSeconds };

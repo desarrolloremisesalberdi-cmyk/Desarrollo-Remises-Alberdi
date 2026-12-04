@@ -1,0 +1,11 @@
+**
+!index.html
+!backend
+!backend/**
+backend/node_modules
+backend/.env*
+!backend/.env.example
+backend/**/*.pem
+backend/**/*.key
+backend/**/*.log
+backend/routing-data/*.tar.gz

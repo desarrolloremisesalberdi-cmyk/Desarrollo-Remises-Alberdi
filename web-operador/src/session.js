@@ -42,10 +42,14 @@ export async function apiFetch(url, options = {}) {
 
 export async function closeSession() {
   const token = sessionToken();
+  if (token) {
+    const response = await fetch(API_URL + '/api/seguridad/sesion/cerrar', {
+      method: 'POST', credentials: 'include', redirect: 'error',
+      headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error('No se pudo cerrar la sesión.');
+  }
   clearSession();
-  if (token) await fetch(API_URL + '/api/seguridad/sesion/cerrar', {
-    method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer ' + token },
-  }).catch(() => {});
 }
 export function attachSessionSocket(socket) {
   socket.on('connect_error', error => {

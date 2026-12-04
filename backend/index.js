@@ -76,9 +76,14 @@ const app = express();
 const server = http.createServer(app);
 
 // Configuración de CORS
-app.use(cors({
-  origin: '*', // Permitir peticiones desde cualquier origen (para desarrollo)
-  methods: ['GET', 'POST', 'PUT', 'DELETE']
+const operatorOrigin = new URL(config.links.OPERATOR_WEB_URL).origin;
+app.use(cors((req, callback) => {
+  const fromOperator = req.get('origin') === operatorOrigin;
+  callback(null, {
+    origin: fromOperator ? operatorOrigin : '*',
+    credentials: fromOperator,
+    methods: ['GET', 'POST', 'PUT', 'DELETE']
+  });
 }));
 
 app.use(express.json({ limit: '50mb' }));
@@ -97,7 +102,7 @@ const sessions = createSessions(db, digest => {
   io.in('sesion:' + digest).disconnectSockets(true);
   io.of('/seguridad').in('sesion:' + digest).disconnectSockets(true);
 });
-installSecurityApi(app, { db, bcrypt, sessions, links: createTrackingLinks(db, findRoute) });
+installSecurityApi(app, { db, bcrypt, sessions, operatorOrigin, links: createTrackingLinks(db, findRoute) });
 const pushDevices = mode === 'test' && env.ALBERDI_PUSH_KEY &&
   require('./push-device-store').createPushDeviceStore(db, env.ALBERDI_PUSH_KEY);
 const simulatedPush = mode === 'test' && require('./push-notifications').createSimulatedPush({
