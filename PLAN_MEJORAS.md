@@ -4,7 +4,7 @@
 
 | Total | Pendientes | En desarrollo | Implementadas | Verificadas | Bloqueadas | Avance |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 51 | 22 | 16 | 11 | 0 | 2 | 21,57 % |
+| 51 | 20 | 18 | 11 | 0 | 2 | 21,57 % |
 
 El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea cuenta una sola vez. P0 corresponde a seguridad y condiciones previas al cambio. P1 corresponde a mejoras y validaciones de la versión. P2 corresponde a mejoras posteriores a los flujos críticos. Las dependencias indican qué tareas deben aportar su entregable antes de aceptar la tarea que depende de ellas.
 
@@ -384,13 +384,13 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 
 - **Mejora** · Separar y restringir claves de mapas por plataforma, aplicación, API o entorno según corresponda. Coordinar transición para las claves que usan instalaciones anteriores.
 - **Prioridad** · P0
-- **Estado actual** · PENDIENTE
+- **Estado actual** · EN DESARROLLO
 - **Archivos afectados** · ambos app.json, app-pasajero/src/screens/MapScreen*.js, backend/index.js, web-operador/src/App.jsx
 - **Dependencias** · SEG-01
 - **Criterios de aceptación** · Las builds de prueba y lanzamiento usan la configuración prevista. La transición de claves tiene impacto documentado sobre APK anteriores.
 - **Pruebas necesarias** · Verificar mapas en ambas apps antiguas y nuevas, panel y builds firmadas de prueba.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · En Expo EAS no se vieron variables de proyecto en preview o production. Google Cloud mostró una clave existente con 35 APIs restringidas, sin reglas Android visibles para los dos paquetes y SHA-1 recuperados. No se reveló ni reutilizó esa clave. Falta configurar credenciales restringidas para Maps SDK Android y geocodificación y búsqueda, y validar contra las APK firmadas. Google Cloud: se crearon dos claves limitadas a Maps SDK for Android y a un paquete y SHA-1 por app. En EAS se verificó ALBERDI_GOOGLE_MAPS_ANDROID_API_KEY como variable sensible en production de cada proyecto. Se conservó la clave previa. La consola mostraba 20 días restantes de prueba. No se modificó la facturación. Pasajero mantiene una dependencia distinta para autocompletado y geocodificación.
+- **Última actualización** · 2026-12-04
 
 ### MAP-03
 
@@ -545,7 +545,7 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · PRU-01
 - **Criterios de aceptación** · El respaldo se restaura y hay un procedimiento probado de reversión. La restauración completa se reserva para pérdida o corrupción de datos.
 - **Pruebas necesarias** · Restauración con conteos, relaciones, muestras de archivos, viajes y liquidaciones. Ensayo de reversión con operaciones posteriores.
-- **Resultado de las pruebas** · Se probó la auditoría agregada de choferes en PostgreSQL local. Se confirmó el padrón de producción de 8 choferes y 8 IDs. El dashboard Free indica que no hay respaldos programados. Se preparó pg_dump con TLS y salida cifrada local. Pendientes obtener el volcado, validar el catálogo, respaldar los objetos de Storage que correspondan y conciliar la restauración.
+- **Resultado de las pruebas** · Windows, PostgreSQL remoto 17.6 y pg_dump por pooler de sesión con TLS verify-full y CA oficial. Respaldo lógico cifrado con DPAPI CurrentUser en .env.pg-local/alberdi-produccion-20261204-162743.dump.dpapi. Se verificaron SHA-256, descifrado, catálogo y extracción mediante pg_restore de 8 choferes con 8 IDs y 8 hashes bcrypt, 12 pasajeros, 35 viajes y 2 tarifas. storage.objects devolvió cero objetos. Pendientes ensayo completo de restauración y reversión.
 - **Última actualización** · 2026-12-04
 
 ### PRU-03
@@ -624,20 +624,20 @@ La [propuesta PWA del pasajero](pruebas/pru-01/PWA-PASAJERO.md) queda como ampli
 - **Dependencias** · PRU-01
 - **Criterios de aceptación** · Los paquetes siguen siendo com.radiotaxisalberdi.chofer y com.radiotaxisalberdi.pasajero. La firma de distribución permite actualizar sin desinstalar.
 - **Pruebas necesarias** · Comparar certificados y actualizar sobre APK representativos conservando datos locales.
-- **Resultado de las pruebas** · Se prepararon certificados locales separados y se comprobó Gradle 9.4.1 con Java 17. Gradle reconoció el NDK 28.2.13676358 y Build Tools 36.0.0. Expo prebuild generó ambos proyectos Android con paquetes com.radiotaxisalberdi.chofer.laboratorio y com.radiotaxisalberdi.pasajero.laboratorio. La regeneración preservó la copia anterior de Chofer y ajustó el nombre de su sonido solo en laboratorio. Las dos APK release ARM64 de laboratorio pasaron ensamblado, lint, verificación de paquete, firma con su certificado persistente y comprobación de configuración de red en el artefacto. La instalación en Android físico y la continuidad de firma de distribución siguen pendientes. Ver pruebas/pru-01/ANDROID-LAB.md.
+- **Resultado de las pruebas** · En Windows se recuperaron los dos JKS de los proyectos personales de Expo EAS y se verificó el acceso a cada clave privada con keytool. Los ZIP de firma se guardaron cifrados con DPAPI CurrentUser en el directorio local ignorado. apksigner y aapt verificaron ambas APK preview de Expo: los certificados SHA-256 coinciden con los JKS, paquetes com.radiotaxisalberdi.chofer y com.radiotaxisalberdi.pasajero y versionCode 1 en ambos. Las APK de laboratorio mantienen sus paquetes y firmas independientes. Falta confirmar si existe una firma de Google Play e instalar las nuevas APK físicas.
 - **Última actualización** · 2026-12-04
 
 ### PLAY-02
 
 - **Mejora** · Preparar AAB firmados con versionCode superior al distribuido. Los perfiles production ya declaran app-bundle. Revisar requisitos vigentes de Play, permisos, ubicación en segundo plano y declaraciones de privacidad.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
+- **Estado actual** · EN DESARROLLO
 - **Archivos afectados** · ambos app.json, ambos eas.json, ambos package.json, assets de ambas apps
 - **Dependencias** · PLAY-01, MAP-02, REC-01, PUSH-01
 - **Criterios de aceptación** · Ambos AAB conservan paquetes, identidad visual y firma. La actualización pasa el canal interno y conserva datos.
 - **Pruebas necesarias** · Instalación y actualización en equipos físicos, login, GPS con bloqueo, push, mapas, enlaces y recuperación de viaje.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · Los últimos APK preview visibles de EAS tienen versionCode 1 en ambos paquetes. Play Console mostró el alta de desarrollador para la cuenta consultada. No se han generado ni publicado AAB release. Pendiente cotejar el mayor versionCode de cualquier ficha existente, configurar Maps y compilar los cuatro artefactos. Se configuró versionCode 2 y los perfiles APK y AAB de producción apuntan al backend HTTPS de Alberdi. Chofer ya puede compilar con la clave Android restringida. Pasajero todavía requiere una solución compatible para Places y Geocoding.
+- **Última actualización** · 2026-12-04
 
 ### PLAY-03
 
@@ -684,5 +684,5 @@ La [propuesta PWA del pasajero](pruebas/pru-01/PWA-PASAJERO.md) queda como ampli
 - **Dependencias** · SEG-01, SEG-02, AUT-04, BDD-03, BDD-04, DAT-03, PRU-02, DEP-02, MAP-01, MAP-02, PLAY-01 y PLAY-02.
 - **Criterios de aceptación** · Commit limpio publicado, servicios de Alberdi operativos por HTTPS, respaldo restaurable, migraciones conciliadas sin pérdida de choferes ni datos ficticios, claves compatibles y cuatro artefactos con versión superior y firma verificada. Instalación desde prueba interna de Play. Sin cambios en Remises Ovidio Lagos ni gastos no autorizados.
 - **Pruebas necesarias** · Inventario de recursos y cuentas, respaldo y restauración, auditoría antes y después, acceso de choferes existentes, TLS, CORS, Socket.IO, rutas, mapas, WhatsApp, cobertura, publicidad, recuperación, y actualización Android por Wi-Fi y datos móviles.
-- **Resultado de las pruebas** · Se verificó que Render Production usa el repo existente y que su DATABASE_URL coincide con el proyecto Supabase consultado. PostgreSQL 17.6 devolvió 8 choferes, 8 identificadores distintos, 12 pasajeros, 35 viajes y 2 tarifas. La tabla de operadores V2 todavía no existe. Backend y panel vigentes devolvieron HTTP 200; sus commits publicados siguen siendo a14a15f y 2ff6997. Se clonó main y se preparó una rama local de actualización, con exclusiones y revisión de secretos. Pendientes la autorización de GitHub CLI, el respaldo lógico cifrado, migraciones, despliegue y claves y versiones Android de distribución. Google Play queda fuera de la publicación solicitada.
+- **Resultado de las pruebas** · Se verificó GitHub CLI y se publicó 4f372fe en alberdi-v2-actualizacion. Se confirmó por Git que main sigue en a14a15f. Respaldo de producción cifrado y verificado según PRU-02. Los dos APK históricos de EAS corresponden a 5cd75bb y sus clientes no envían tokens para HTTP ni Socket.IO, requeridos por V2. El corte en Render y las migraciones siguen bloqueados hasta tener apps compatibles listas para una actualización coordinada. Se recuperaron y verificaron las claves originales EAS. Faltan configuración autorizada de Maps y release firmada. Sin publicación en Google Play. Las claves nativas de Maps se crearon y quedaron en EAS sin cambiar facturación. Se prepara el ensamblado local; el cambio de Supabase y Render queda coordinado con las dos apps compatibles.
 - **Última actualización** · 2026-12-04

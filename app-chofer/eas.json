@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 12.0.0"
+    "version": ">= 12.0.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -14,8 +15,21 @@
       }
     },
     "production": {
+      "environment": "production",
+      "env": {
+        "EXPO_PUBLIC_ALBERDI_ENV": "production",
+        "EXPO_PUBLIC_ALBERDI_ALLOW_PRODUCTION": "true",
+        "EXPO_PUBLIC_ALBERDI_API_URL": "https://desarrollo-remises-alberdi.onrender.com"
+      },
       "android": {
         "buildType": "app-bundle"
+      }
+    },
+    "production-apk": {
+      "extends": "production",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
       }
     },
     "laboratorio-push": {
