@@ -18,8 +18,9 @@ const operations = {
 function createMapsLookup(env, { fetchImpl = fetch, now = Date.now } = {}) {
   const key = env.GOOGLE_MAPS_LOOKUP_API_KEY?.trim();
   const dailyLimit = Number(env.GOOGLE_MAPS_LOOKUP_DAILY_LIMIT);
+  const expiresAt = Date.parse(env.GOOGLE_MAPS_LOOKUP_EXPIRES_AT || '');
   const enabled = /^AIza[0-9A-Za-z_-]{35}$/.test(key || '') &&
-    Number.isSafeInteger(dailyLimit) && dailyLimit > 0;
+    Number.isSafeInteger(dailyLimit) && dailyLimit > 0 && Number.isFinite(expiresAt);
   let day = -1;
   let used = 0;
   const clients = new Map();
@@ -31,7 +32,8 @@ function createMapsLookup(env, { fetchImpl = fetch, now = Date.now } = {}) {
       return res.status(404).json({ status: 'INVALID_REQUEST' });
     }
     if (!req.identity?.id) return res.status(401).json({ status: 'REQUEST_DENIED' });
-    if (!enabled) return res.status(503).json({ status: 'UNKNOWN_ERROR' });
+    const time = now();
+    if (!enabled || time >= expiresAt) return res.status(503).json({ status: 'UNKNOWN_ERROR' });
     const text = req.query[operation.required];
     if (typeof text !== 'string' || !text.trim() || text.length > 250) {
       return res.status(400).json({ status: 'INVALID_REQUEST' });
@@ -48,7 +50,6 @@ function createMapsLookup(env, { fetchImpl = fetch, now = Date.now } = {}) {
     for (const [field, value] of Object.entries(operation.defaults || {})) {
       target.searchParams.set(field, value);
     }
-    const time = now();
     const utcDay = Math.floor(time / 86_400_000);
     if (utcDay !== day) {
       day = utcDay;
