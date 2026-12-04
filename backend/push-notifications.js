@@ -6,7 +6,7 @@ const passengerEvents = {
   ride_finished: ['finalizado', 'Tu viaje finalizó.'],
 };
 
-function createSimulatedPush({ db, resolveDigest, provider, store }) {
+function createSimulatedPush({ db, resolveDigest, provider, store, providerName = 'simulado' }) {
   const devices = new Map();
   const sent = new Map();
   const jobs = new Map();
@@ -44,7 +44,7 @@ function createSimulatedPush({ db, resolveDigest, provider, store }) {
     if (!recipient || state !== expected || !Number.isFinite(expiration) || expiration <= Date.now()) return;
     for (const [key, until] of sent) if (until <= Date.now()) sent.delete(key);
 
-    const targets = store ? await store.list(role, recipient) : devices;
+    const targets = store ? await store.list(role, recipient, providerName) : devices;
     for (const [device, registered] of targets) {
       if (registered.id !== recipient || registered.role !== role) continue;
       const key = event + ':' + tripId + ':' + device;
@@ -52,9 +52,11 @@ function createSimulatedPush({ db, resolveDigest, provider, store }) {
       const current = await resolveDigest(registered.digest);
       if (!current || current.id !== recipient || current.role !== role || (!store && devices.get(device) !== registered)) continue;
       if (expiration <= Date.now()) continue;
-      const result = await provider.send(device, { title: 'Radio Taxis Alberdi', body, event, expiresAt: new Date(expiration).toISOString() });
+      const payload = { title: 'Radio Taxis Alberdi', body, event, expiresAt: new Date(expiration).toISOString() };
+      if (driverOffer && providerName === 'expo') payload.offerId = String(tripId);
+      const result = await provider.send(registered.token ?? device, payload);
       if (result?.invalidDevice) {
-        if (store) await store.unlink(current, registered.digest, device, 'simulado');
+        if (store) await store.unlink(current, registered.digest, device, providerName);
         else if (devices.get(device) === registered) devices.delete(device);
       }
       sent.set(key, driverOffer ? expiration : Date.now() + 8 * 60 * 60 * 1000);
@@ -70,4 +72,30 @@ function createSimulatedPush({ db, resolveDigest, provider, store }) {
   return { register, unlink, notify };
 }
 
-module.exports = { createSimulatedPush };
+function createExpoPushProvider(accessToken) {
+  return {
+    async send(token, { title, body, event, expiresAt, offerId }) {
+      const offer = event === 'new_ride_request';
+      const response = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({
+          to: token, title, body, priority: 'high',
+          expiration: Math.floor(Date.parse(expiresAt) / 1000),
+          channelId: offer ? 'alberdi-ofertas-v1' : 'alberdi-viajes-v1',
+          sound: offer ? 'oferta-alberdi.wav' : 'default',
+          data: offer ? { offerId, expiresAt } : {},
+        }),
+      });
+      if (!response.ok) throw new Error('Entrega push no disponible');
+      const { data } = await response.json();
+      if (data?.details?.error === 'DeviceNotRegistered') return { invalidDevice: true };
+      if (data?.status !== 'ok') throw new Error('Entrega push rechazada');
+      return {};
+    },
+  };
+}
+
+module.exports = { createSimulatedPush, createExpoPushProvider };

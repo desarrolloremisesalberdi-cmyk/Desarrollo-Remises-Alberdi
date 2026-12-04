@@ -29,22 +29,14 @@ export default function Finances() {
   const [selectedDriver, setSelectedDriver] = useState('todos');
 
   // Datos
-  const [trips, setTrips] = useState([]);
+  const [result, setResult] = useState(null);
+  const [navigation, setNavigation] = useState(null);
+  const [failedRequest, setFailedRequest] = useState(null);
   const [drivers, setDrivers] = useState([]);
   const [tarifas, setTarifas] = useState(null);
   const [receiptModal, setReceiptModal] = useState(null);
 
   useEffect(() => {
-    // 1. Obtener viajes para finanzas
-    apiFetch(`${API_URL}/api/finanzas/admin`)
-      .then(res => res.json())
-      .then(data => {
-        if (data.success && Array.isArray(data.viajes)) {
-          setTrips(data.viajes);
-        }
-      })
-      .catch(err => console.error("Error fetching finances:", err));
-
     // 2. Obtener lista completa de choferes registrados
     apiFetch(`${API_URL}/api/choferes`)
       .then(res => res.json())
@@ -66,21 +58,8 @@ export default function Finances() {
       .catch(err => console.error("Error fetching tarifas:", err));
   }, []);
 
-  // Consolidar lista de choferes
-  const driverOptions = useMemo(() => {
-    const list = [...drivers];
-    trips.forEach(t => {
-      if (t.chofer_id && !list.some(d => String(d.id) === String(t.chofer_id))) {
-        list.push({
-          id: t.chofer_id,
-          nombre: t.chofer_nombre || 'Chofer',
-          apellido: t.chofer_apellido || '',
-          numero_movil: t.numero_movil || '?'
-        });
-      }
-    });
-    return list.sort((a, b) => Number(a.numero_movil || 0) - Number(b.numero_movil || 0));
-  }, [drivers, trips]);
+  const driverOptions = useMemo(() => [...drivers]
+    .sort((a, b) => Number(a.numero_movil || 0) - Number(b.numero_movil || 0)), [drivers]);
 
   // Cálculo didáctico del rango de fechas activo
   const rangeInfo = useMemo(() => {
@@ -111,16 +90,11 @@ export default function Finances() {
     }
 
     if (periodType === 'semana') {
-      // Semana en curso: De Domingo a Domingo
       const target = new Date(now);
-      if (weekOffset !== 0) {
-        target.setDate(target.getDate() + (weekOffset * 7));
-      }
-      const dayOfWeek = target.getDay(); // 0 es Domingo
-      // Domingo que inicia la semana
-      const start = new Date(target.getFullYear(), target.getMonth(), target.getDate() - dayOfWeek, 0, 0, 0, 0);
-      // Domingo que cierra la semana (7 días después a las 23:59:59)
-      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7, 23, 59, 59, 999);
+      target.setDate(target.getDate() + weekOffset * 7);
+      const daysSinceMonday = (target.getDay() + 6) % 7;
+      const start = new Date(target.getFullYear(), target.getMonth(), target.getDate() - daysSinceMonday);
+      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 23, 59, 59, 999);
 
       const monthName = end.toLocaleDateString('es-AR', { month: 'long' });
       const year = end.getFullYear();
@@ -129,8 +103,8 @@ export default function Finances() {
         start,
         end,
         badge: weekOffset === 0 ? 'Semana en Curso' : (weekOffset === -1 ? 'Semana Anterior' : 'Semana Seleccionada'),
-        label: `Semana: Domingo ${start.getDate()} al Domingo ${end.getDate()} de ${monthName} de ${year}`,
-        sublabel: 'Filtro de domingo a domingo (7 días completos con cierre el domingo a las 23:59 hs)'
+        label: `Semana: Lunes ${start.getDate()} al Domingo ${end.getDate()} de ${monthName} de ${year}`,
+        sublabel: 'Semana de lunes a domingo, con cierre el domingo a las 23:59 hs'
       };
     }
 
@@ -182,39 +156,39 @@ export default function Finances() {
     return { start: null, end: null, badge: '', label: '', sublabel: '' };
   }, [periodType, quincenaHalf, weekOffset, monthOffset]);
 
-  // Filtrado de viajes aplicando Chofer y Rango de Fecha activo
-  const filteredTrips = useMemo(() => {
-    return trips.filter(trip => {
-      // 1. Filtro de Chofer
-      if (selectedDriver !== 'todos') {
-        if (selectedDriver === 'sin_asignar') {
-          if (trip.chofer_id || trip.numero_movil) return false;
-        } else {
-          const matchId = trip.chofer_id && String(trip.chofer_id) === String(selectedDriver);
-          const selDriver = driverOptions.find(d => String(d.id) === String(selectedDriver));
-          const matchMovil = selDriver?.numero_movil && trip.numero_movil && String(selDriver.numero_movil) === String(trip.numero_movil);
-          if (!matchId && !matchMovil) return false;
-        }
-      }
+  const filters = new URLSearchParams();
+  if (selectedDriver !== 'todos') filters.set('chofer', selectedDriver);
+  if (rangeInfo.start && rangeInfo.end) {
+    filters.set('desde', rangeInfo.start.toISOString());
+    filters.set('hasta', new Date(rangeInfo.end.getTime() + 1).toISOString());
+  }
+  const filterKey = filters.toString();
+  const page = navigation?.filterKey === filterKey ? navigation.page : 1;
+  filters.set('pagina', String(page));
+  const query = filters.toString();
+  useEffect(() => {
+    const request = new AbortController();
+    apiFetch(API_URL + '/api/finanzas/admin?' + query, { signal: request.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('No se pudieron cargar las finanzas');
+        const data = await response.json();
+        if (!request.signal.aborted) setResult({ query, data });
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFailedRequest(query);
+      });
+    return () => request.abort();
+  }, [query]);
 
-      // 2. Filtro por Rango de Fecha
-      if (rangeInfo.start && rangeInfo.end) {
-        if (!trip.fecha) return false;
-        const tripDate = new Date(trip.fecha);
-        if (isNaN(tripDate.getTime())) return false;
-        if (tripDate < rangeInfo.start || tripDate > rangeInfo.end) return false;
-      }
-
-      return true;
-    });
-  }, [trips, selectedDriver, rangeInfo, driverOptions]);
-
-  // Cálculos sobre los viajes filtrados
-  const completedTrips = useMemo(() => filteredTrips.filter(t => t.estado === 'finalizado'), [filteredTrips]);
-  const totalRevenue = useMemo(() => completedTrips.reduce((acc, t) => acc + Number(t.monto_calculado || 0), 0), [completedTrips]);
-  const totalCommission = useMemo(() => completedTrips.reduce((acc, t) => acc + Number(t.comision_admin || 0), 0), [completedTrips]);
-  const totalCash = useMemo(() => completedTrips.filter(t => t.metodo_pago !== 'mercadopago' && t.metodo_pago !== 'transferencia').reduce((acc, t) => acc + Number(t.monto_calculado || 0), 0), [completedTrips]);
-  const totalDigital = useMemo(() => completedTrips.filter(t => t.metodo_pago === 'mercadopago' || t.metodo_pago === 'transferencia').reduce((acc, t) => acc + Number(t.monto_calculado || 0), 0), [completedTrips]);
+  const report = result?.query === query ? result.data : null;
+  const filteredTrips = report?.viajes ?? [];
+  const completedCount = report?.totales.finalizados ?? 0;
+  const totalRevenue = Number(report?.totales.recaudacion ?? 0);
+  const totalCommission = Number(report?.totales.comision ?? 0);
+  const totalCash = Number(report?.totales.efectivo ?? 0);
+  const totalDigital = Number(report?.totales.digital ?? 0);
+  const pageCount = report ? Math.max(1, Math.ceil(report.registros / report.porPagina)) : page;
+  const changePage = nextPage => setNavigation({ filterKey, page: nextPage });
 
   // Info del chofer seleccionado si no es 'todos'
   const currentDriverObj = driverOptions.find(d => String(d.id) === String(selectedDriver));
@@ -435,7 +409,7 @@ export default function Finances() {
             <h3>{selectedDriver !== 'todos' && currentDriverObj ? `Recaudación Móvil #${currentDriverObj.numero_movil || '?'}` : 'Recaudación Total'}</h3>
             <h2>${totalRevenue.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</h2>
             <p>
-              {completedTrips.length} {completedTrips.length === 1 ? 'viaje completado' : 'viajes completados'}
+              {completedCount} {completedCount === 1 ? 'viaje completado' : 'viajes completados'}
               {selectedDriver !== 'todos' && currentDriverObj ? ` (${currentDriverObj.nombre} ${currentDriverObj.apellido || ''})` : ''}
             </p>
           </div>
@@ -469,7 +443,8 @@ export default function Finances() {
         <div className="table-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h2><TrendingUp size={20} style={{ marginRight: 10 }} /> Historial de Viajes</h2>
           <span style={{ fontSize: '13px', color: '#94a3b8' }}>
-            Mostrando {filteredTrips.length} {filteredTrips.length === 1 ? 'registro' : 'registros'}
+            {report ? `Mostrando ${filteredTrips.length} de ${report.registros} registros`
+              : failedRequest === query ? 'No se pudieron cargar las finanzas' : 'Cargando finanzas...'}
             {selectedDriver !== 'todos' && currentDriverObj ? ` de Móvil #${currentDriverObj.numero_movil}` : ''}
           </span>
         </div>
@@ -486,7 +461,7 @@ export default function Finances() {
             </tr>
           </thead>
           <tbody>
-            {filteredTrips.length === 0 ? (
+            {report && filteredTrips.length === 0 ? (
               <tr>
                 <td colSpan={7} style={{ textAlign: 'center', padding: '35px', color: '#94a3b8' }}>
                   No se encontraron viajes para el período y chofer seleccionados
@@ -553,6 +528,13 @@ export default function Finances() {
             )}
           </tbody>
         </table>
+          {report && pageCount > 1 && (
+            <nav aria-label="Paginas de finanzas">
+              <button type="button" className="btn" disabled={page <= 1} onClick={() => changePage(page - 1)}>Anterior</button>
+              <span> P&aacute;gina {page} de {pageCount} </span>
+              <button type="button" className="btn" disabled={page >= pageCount} onClick={() => changePage(page + 1)}>Siguiente</button>
+            </nav>
+          )}
       </div>
 
       {/* Modal para ver comprobante de pago */}

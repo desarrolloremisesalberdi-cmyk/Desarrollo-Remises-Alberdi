@@ -11,6 +11,7 @@ import { UserPlus, Car, Map as MapIcon, DollarSign } from 'lucide-react';
 import Drivers from './pages/Drivers';
 import NewUser from './pages/NewUser';
 import Finances from './pages/Finances';
+import PhoneDispatch from './pages/PhoneDispatch';
 
 
 const socket = attachSessionSocket(io(API_URL, { autoConnect: false, auth: callback => callback({ token: sessionToken() }) }));
@@ -203,6 +204,7 @@ function DashboardMap() {
       <header>
         <h1>Mapa en Vivo (Casilda)</h1>
       </header>
+      <PhoneDispatch drivers={driversList} />
       
       <div className="map-wrapper">
         <MapContainer center={[-33.044167, -61.168056]} zoom={14} style={{ height: '100%', width: '100%' }}>

@@ -598,6 +598,9 @@ export default function MapScreen({ route, navigation }) {
       setMensajeEspera(viaje.espera_iniciada_en ? `El chofer está en espera... (${minutos} min)` : null);
     }
     if (!pendiente && chofer) {
+      setMetodoPagoSeleccionado(viaje.metodo_pago === 'transferencia' ? 'transferencia' : 'efectivo');
+      setComprobanteEnviado(['enviado', 'aprobado'].includes(viaje.comprobante_estado));
+      setComprobanteAprobado(viaje.comprobante_estado === 'aprobado');
       setChoferAsignado(previous => ({ ...(previous?.id === chofer.id ? previous : {}), ...chofer }));
       setChoferEsperado(null);
     }

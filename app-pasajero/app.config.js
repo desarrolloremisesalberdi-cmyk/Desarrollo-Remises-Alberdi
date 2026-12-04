@@ -1,4 +1,6 @@
 const { apiOrigin } = require('./src/validateEnvironment');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
 
 module.exports = ({ config }) => {
   const mode = process.env.EXPO_PUBLIC_ALBERDI_ENV;
@@ -14,6 +16,21 @@ module.exports = ({ config }) => {
     };
   }
   apiOrigin(mode, process.env.EXPO_PUBLIC_ALBERDI_API_URL, process.env.EXPO_PUBLIC_ALBERDI_ALLOW_PRODUCTION, false);
+  const googleServicesFile = process.env.ALBERDI_GOOGLE_SERVICES_FILE;
+  if (mode === 'production' && googleServicesFile) {
+    const firebasePath = resolve(__dirname, googleServicesFile);
+    let clients;
+    try {
+      clients = JSON.parse(readFileSync(firebasePath, 'utf8')).client;
+    } catch {
+      throw new Error('No se pudo leer la configuración Android de Firebase');
+    }
+    if (!Array.isArray(clients) || !clients.some(client =>
+      client.client_info?.android_client_info?.package_name === config.android.package)) {
+      throw new Error('La configuración Firebase no corresponde al paquete Android de Alberdi');
+    }
+    config = { ...config, android: { ...config.android, googleServicesFile: firebasePath } };
+  }
   const androidKey = process.env.ALBERDI_GOOGLE_MAPS_ANDROID_API_KEY;
   if (mode === 'production' && (!androidKey || androidKey === 'replace-me')) {
     throw new Error('Configurá la clave de Maps SDK Android para la compilación de producción');

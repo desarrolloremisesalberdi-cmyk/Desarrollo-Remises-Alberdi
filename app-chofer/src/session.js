@@ -98,3 +98,9 @@ export async function readAttachment(access) {
   if (!response.ok) return null;
   return (await response.json()).dataUrl;
 }
+
+export async function readTripReceipt(tripId) {
+  const response = await apiFetch(API_URL + '/api/viajes/' + encodeURIComponent(tripId) + '/comprobante');
+  if (!response.ok) return null;
+  return readAttachment((await response.json()).acceso);
+}

@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { API_URL } from './config';
+import { apiFetch, sessionToken } from './session';
+import appConfig from '../app.json';
 
 const channel = 'alberdi-ofertas-v1';
 const sound = 'oferta-alberdi.wav';
@@ -38,7 +41,19 @@ export function useNativeNotifications(refreshTrip) {
       await prepareChannel();
       if (!mounted) return;
       const current = await Notifications.getPermissionsAsync();
-      if (!current.granted && current.canAskAgain) await Notifications.requestPermissionsAsync();
+      const permission = !current.granted && current.canAskAgain
+        ? await Notifications.requestPermissionsAsync() : current;
+      const session = sessionToken();
+      if (!mounted || !session || !permission.granted || Platform.OS !== 'android' ||
+          process.env.EXPO_PUBLIC_ALBERDI_ENV !== 'production') return;
+      const { data: token } = await Notifications.getExpoPushTokenAsync({
+        projectId: appConfig.expo.extra.eas.projectId,
+      });
+      if (!mounted || session !== sessionToken()) return;
+      await apiFetch(API_URL + '/api/push/expo/vincular', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
     }
     enable().catch(() => {});
     function resume() {
@@ -57,23 +72,24 @@ export async function alertValidOffer(offer) {
   const expires = Date.parse(offer?.oferta_vence_en);
   const now = Date.now();
   if (!offer?.id || !Number.isFinite(expires) || expires <= now) return;
+  const id = String(offer.id);
   for (const [id, until] of offerAlerts) if (until <= now) offerAlerts.delete(id);
-  if (offerAlerts.has(offer.id)) return;
-  offerAlerts.set(offer.id, expires);
+  if (offerAlerts.has(id)) return;
+  offerAlerts.set(id, expires);
   try {
     await prepareChannel();
     const permission = await Notifications.getPermissionsAsync();
-    if (!permission.granted || expires <= Date.now()) { offerAlerts.delete(offer.id); return; }
+    if (!permission.granted || expires <= Date.now()) { offerAlerts.delete(id); return; }
     await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Radio Taxis Alberdi',
         body: 'Nueva solicitud. Abrí la app para ver los detalles.',
         sound,
-        data: { offerId: offer.id, localOffer: true },
+        data: { offerId: id, localOffer: true },
       },
       trigger: Platform.OS === 'android' ? { channelId: channel } : null,
     });
   } catch {
-    offerAlerts.delete(offer.id);
+    offerAlerts.delete(id);
   }
 }

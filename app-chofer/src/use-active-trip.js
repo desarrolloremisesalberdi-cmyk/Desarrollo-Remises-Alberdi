@@ -30,7 +30,8 @@ export function useActiveTrip(socket, onSnapshot) {
     const onVisible = () => { if (!document.hidden) refresh(); };
     browser?.addEventListener?.('online', refresh);
     document?.addEventListener('visibilitychange', onVisible);
-    const refreshEvents = ['connect', 'new_ride_request', 'ride_accepted', 'driver_arrived', 'ride_started', 'ride_cancelled', 'ride_finished'];
+    const refreshEvents = ['connect', 'new_ride_request', 'ride_accepted', 'driver_arrived', 'ride_started',
+      'ride_cancelled', 'ride_finished', 'comprobante_recibido', 'comprobante_validado'];
     for (const event of refreshEvents) socket?.on(event, refresh);
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') refresh();

@@ -4,7 +4,7 @@
 
 | Total | Pendientes | En desarrollo | Implementadas | Verificadas | Bloqueadas | Avance |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 51 | 20 | 18 | 11 | 0 | 2 | 21,57 % |
+| 51 | 14 | 21 | 14 | 0 | 2 | 27,45 % |
 
 El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea cuenta una sola vez. P0 corresponde a seguridad y condiciones previas al cambio. P1 corresponde a mejoras y validaciones de la versión. P2 corresponde a mejoras posteriores a los flujos críticos. Las dependencias indican qué tareas deben aportar su entregable antes de aceptar la tarea que depende de ellas.
 
@@ -139,8 +139,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · AUT-01, BDD-01
 - **Criterios de aceptación** · La documentación y comprobantes quedan disponibles para los roles autorizados, con acceso temporal donde corresponda. GPS de flota y datos de viaje se entregan solo a sus destinatarios autorizados. El alta y la edición conservan la operación y no devuelven claves, hashes ni documentación innecesaria.
 - **Pruebas necesarias** · Acceso directo y vencido a archivos, verificación de roles, aislamiento de eventos y revisión de campos devueltos. API · regresión del alta y la edición con datos sintéticos y comprobación de campos sensibles en respuestas, eventos y logs.
-- **Resultado de las pruebas** · Laboratorio: respuestas de alta y sesión sin hashes, listado de flota sin documentos, documentos accesibles para el equipo y comprobante disponible solo para participantes o equipo. El comprobante se excluye de eventos y listados generales. El pasajero ajeno no recibió ofertas, movimientos de viaje ni eventos de comprobante. Pendiente migración de adjuntos con acceso temporal en DAT-03 y regresión nativa.
-- **Última actualización** · 2026-12-03
+- **Resultado de las pruebas** · Laboratorio: respuestas de alta y sesión sin hashes, listado de flota sin documentos, documentos accesibles para el equipo y comprobante disponible solo para participantes o equipo. El comprobante se excluye de eventos y listados generales. El pasajero ajeno no recibió ofertas, movimientos de viaje ni eventos de comprobante. Pendiente migración de adjuntos con acceso temporal en DAT-03 y regresión nativa. La recuperación autenticada del viaje ya omite el contenido del comprobante y conserva su estado. La regresión local confirmó acceso y aislamiento.
+- **Última actualización** · 2026-12-04
 
 ### DAT-02
 
@@ -260,25 +260,25 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 
 - **Mejora** · Validar viajes interurbanos, copia de alias o CBU, envío de comprobante, estados de revisión y aprobación, y alternativa en efectivo.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
+- **Estado actual** · EN DESARROLLO
 - **Archivos afectados** · app-pasajero/src/screens/MapScreen*.js, backend/index.js
 - **Dependencias** · DAT-01, TAR-01, VIA-01
 - **Criterios de aceptación** · El pasajero distingue cada estado de pago y puede completar el viaje con el medio elegido.
 - **Pruebas necesarias** · Casilda y localidad vecina, efectivo, transferencia, subida interrumpida y comprobante rechazado.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · Transferencia y efectivo se conservan al recuperar el viaje. La API local pasó envío, rechazo, reenvío y aprobación. Pendientes el recorrido completo y la reconexión en equipos físicos.
+- **Última actualización** · 2026-12-04
 
 ### PAS-03
 
 - **Mejora** · Verificar y corregir la paridad de pagos web y móvil: la variante web deriva el comprobante al operador por WhatsApp en el flujo revisado y la nativa lo adjunta. Acordar el comportamiento web y mantener validación manual y alternativa en efectivo.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
+- **Estado actual** · IMPLEMENTADO
 - **Archivos afectados** · app-pasajero/src/screens/MapScreen.js y MapScreen.web.js, backend/index.js, pantallas MainScreen*
 - **Dependencias** · PAS-02, DAT-03
 - **Criterios de aceptación** · Ambas variantes permiten completar el pago previsto, con estado comprensible y diferencias documentadas. La validación manual queda asociada al viaje.
 - **Pruebas necesarias** · Pago anticipado de punta a punta en web y móvil, rechazo, reenvío, efectivo y pérdida de red.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · Pasajero web usa el mismo endpoint y la revisión del viaje que Android, con alternativa en efectivo. Windows y PostgreSQL local: 165 comprobaciones HTTP y Socket.IO, incluidas carga, rechazo, reenvío, aprobación, protección ante reemplazo y recuperación del estado. Expo exportó Chofer y Pasajero web con sus cambios de comprobantes. Pendiente recorrido interactivo y físico.
+- **Última actualización** · 2026-12-04
 
 ### COB-01
 
@@ -298,36 +298,36 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 
 - **Mejora** · Preservar despacho telefónico automático y manual, control de estado, monitoreo y cierre manual. Validar altas y fichas de chofer, vehículo, documentos, vencimientos y suspensión.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
+- **Estado actual** · EN DESARROLLO
 - **Archivos afectados** · web-operador/src/App.jsx, web-operador/src/pages/Drivers.jsx, web-operador/src/pages/NewUser.jsx, backend/index.js
 - **Dependencias** · AUT-01, DAT-01, VIA-01, MAP-01
 - **Criterios de aceptación** · La base puede operar el despacho y la flota. El panel distingue disponibilidad, viajes y desconexión. Los móviles suspendidos quedan fuera de asignación.
 - **Pruebas necesarias** · Turnos, estados manuales, cierre manual, vencimientos al día y próximos a vencer, suspensión y permisos.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · Despacho telefónico con prueba local documentada en OPE-03. Pendiente validar desde la computadora de la base, ficha, vencimientos y suspensión en el recorrido completo.
+- **Última actualización** · 2026-12-04
 
 ### OPE-02
 
 - **Mejora** · Preservar configuración de tarifas y destinos fijos, caja, filtros por chofer, comisiones, medios de pago y auditoría de comprobantes. Mantener períodos diario, semanal con corte dominical, quincenal, mensual e histórico.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
+- **Estado actual** · EN DESARROLLO
 - **Archivos afectados** · web-operador/src/pages/Configuration.jsx, web-operador/src/pages/Finances.jsx, backend/index.js
 - **Dependencias** · AUT-01, DAT-01, TAR-01
 - **Criterios de aceptación** · Los reportes concilian con viajes históricos y nuevos. Las tarifas y destinos pueden configurarse por los roles habilitados.
 - **Pruebas necesarias** · Límites semanal y quincenal, cambio de mes, filtros, totales, transferencia y acceso a comprobantes.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · Los filtros y liquidaciones del panel se calcularon sobre el período completo. Ver OPE-05. Pendiente conciliación desde el panel real y revisión de configuración de tarifas.
+- **Última actualización** · 2026-12-04
 
 ### OPE-03
 
 - **Mejora** · Verificar y completar alta, despacho automático y asignación manual de pedidos telefónicos. El cambio de estado con origen base_telefonica cubre solo parte del flujo documentado.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
-- **Archivos afectados** · web-operador/src/App.jsx, backend/index.js, backend/schema.sql, pantallas MainScreen*
+- **Estado actual** · IMPLEMENTADO
+- **Archivos afectados** · web-operador/src/App.jsx, web-operador/src/pages/PhoneDispatch.jsx, backend/index.js, backend/phone-dispatch.js, backend/migrations/014_despacho_telefonico.sql
 - **Dependencias** · AUT-01, VIA-01
 - **Criterios de aceptación** · Un operador autorizado carga y asigna el pedido con trazabilidad para consulta y cierre.
 - **Pruebas necesarias** · Pedido telefónico con móvil disponible, suspensión, reasignación, cierre manual y conciliación.
-- **Resultado de las pruebas** · El panel compiló en modo test y el servidor local entregó el rótulo «Marcar ocupado por llamada». El control existente cambia la disponibilidad del móvil. Falta crear, asignar, recuperar y cerrar un pedido telefónico con registro persistente y auditoría.
+- **Resultado de las pruebas** · El panel compiló en modo test y el servidor local entregó el rótulo «Marcar ocupado por llamada». El control existente cambia la disponibilidad del móvil. Falta crear, asignar, recuperar y cerrar un pedido telefónico con registro persistente y auditoría. Migración aditiva 014. PostgreSQL local y API: alta automática y manual, idempotencia, rechazo, reasignación, cierre con importe real, cancelación y auditoría. Compiló el panel. Pendientes aplicación en Supabase y recorrido físico.
 - **Última actualización** · 2026-12-04
 
 ### OPE-04
@@ -346,13 +346,13 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 
 - **Mejora** · Filtrar finanzas por fecha y chofer en el servidor, agregar totales sobre el período completo y paginar el detalle. Corregir el recorte actual de 500 viajes.
 - **Prioridad** · P1
-- **Estado actual** · PENDIENTE
+- **Estado actual** · IMPLEMENTADO
 - **Archivos afectados** · backend/index.js, backend/schema.sql, web-operador/src/pages/Finances.jsx, pantallas ResumenScreen*
 - **Dependencias** · AUT-01, BDD-02, OPE-02
 - **Criterios de aceptación** · El detalle paginado y los totales concilian para períodos antiguos y recientes aunque el volumen exceda 500 viajes.
 - **Pruebas necesarias** · Más de 500 viajes, cambios de semana, quincena y mes, filtros, pagos mixtos y conciliación.
-- **Resultado de las pruebas** · Sin ejecutar.
-- **Última actualización** · 2026-12-02
+- **Resultado de las pruebas** · Windows y PostgreSQL local: 502 viajes ficticios, 11 páginas, límites de quincena, filtros, pagos mixtos, acceso autenticado y totales conciliados. Compiló el panel. El historial del chofer mantiene su contrato. Pendiente validar controles del panel en uso real.
+- **Última actualización** · 2026-12-04
 
 ### PUB-01
 
@@ -493,8 +493,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · AUT-01, DAT-01, VIA-01, PRU-01
 - **Criterios de aceptación** · Las alertas llegan a dispositivos autorizados cuando corresponde. Una alerta vencida no reactiva una oferta y su apertura consulta el viaje vigente. Una solicitud vigente activa aviso sonoro en Android compatible con permisos y canal habilitados. Al abrir se muestra el estado confirmado. Oferta vencida o adjudicada no admite acción duplicada.
 - **Pruebas necesarias** · Primer y segundo plano, app cerrada, permiso denegado, renovación del registro push, cierre de sesión y eventos duplicados. Web · eventos Socket.IO en sesión activa y oferta vencida. Android físico · aplicación minimizada y teléfono bloqueado, permisos y canal, entrega sonora y apertura de oferta vigente o vencida.
-- **Resultado de las pruebas** · 152 comprobaciones HTTP y Socket.IO. Llegada integrada al evento del pasajero y al simulador. Pendientes Expo y Firebase de prueba, entrega remota y Android físico. Ver pruebas/pru-01/RUTAS.md.
-- **Última actualización** · 2026-12-03
+- **Resultado de las pruebas** · 152 comprobaciones HTTP y Socket.IO. Llegada integrada al evento del pasajero y al simulador. Pendientes Expo y Firebase de prueba, entrega remota y Android físico. Ver pruebas/pru-01/RUTAS.md. Integración Expo lista para configuración, con vinculación autenticada, almacenamiento cifrado, vencimiento y canal sonoro del chofer. Pruebas con proveedor simulado y PostgreSQL local verificaron canal, sonido, vencimiento, cifrado, aislamiento de sesiones y respuesta de dispositivo inválido. Pendientes la configuración Firebase de Android en los proyectos existentes y el ensayo remoto en teléfonos. Cada compilación usa ALBERDI_GOOGLE_SERVICES_FILE y valida el paquete. Render requiere ALBERDI_PUSH_KEY y ALBERDI_EXPO_PUSH_ACCESS_TOKEN por canal protegido.
+- **Última actualización** · 2026-12-04
 
 ## Estabilidad y rendimiento
 
@@ -685,5 +685,5 @@ La [propuesta PWA del pasajero](pruebas/pru-01/PWA-PASAJERO.md) queda como ampli
 - **Criterios de aceptación** · Commit limpio publicado, servicios de Alberdi operativos por HTTPS, respaldo restaurable, migraciones conciliadas sin pérdida de choferes ni datos ficticios, claves compatibles y cuatro artefactos con versión superior y firma verificada. Instalación directa de las APK firmadas para una prueba controlada. Ingreso directo al panel tras la autorización inicial desde el navegador de cada propietario. Sin cambios en Remises Ovidio Lagos ni gastos no autorizados.
 - **Pruebas necesarias** · Inventario de recursos y cuentas, respaldo y restauración, auditoría antes y después, acceso de choferes existentes, TLS, CORS, Socket.IO, rutas, mapas, WhatsApp, cobertura, publicidad, recuperación, y actualización Android por Wi-Fi y datos móviles.
 - **Orden del corte** · Confirmar con el operador la pausa y comprobar en Supabase que la admisión esté bloqueada y no haya viajes activos ni cierres manuales pendientes. Verificar el respaldo fresco, anotar las revisiones activas y la configuración previa de Render, y confirmar que las APK firmadas estén disponibles. Aplicar y conciliar las migraciones. Actualizar los servicios existentes y comprobar HTTPS, sesiones, padrón, ruta OSRM y funcionamiento del panel antes de levantar la pausa para la prueba. Ante un fallo previo a la reapertura, mantener la pausa y volver a las revisiones previas, restaurando la base si el esquema impide la reversión. Tras reabrir, reconciliar operaciones nuevas antes de cualquier restauración.
-- **Resultado de las pruebas** · Se verificó GitHub CLI y se publicó 4f372fe en alberdi-v2-actualizacion. Se confirmó por Git que main sigue en a14a15f. Respaldo de producción cifrado y verificado según PRU-02. Los dos APK históricos de EAS corresponden a 5cd75bb y sus clientes no envían tokens para HTTP ni Socket.IO, requeridos por V2. El corte en Render y las migraciones siguen bloqueados hasta tener apps compatibles listas para una actualización coordinada. Se recuperaron y verificaron las claves originales EAS. Las claves nativas de Maps se crearon y quedaron en EAS sin cambiar la facturación. Los cuatro archivos release con versionCode 2 y firmas originales se generaron y verificaron según PLAY-02. Sin publicación en Google Play. El cambio en Supabase y Render queda pendiente de compatibilidad de esquema y clientes instalados. Las ramas de preparación quedaron publicadas hasta dd4d91e. Se inspeccionó el esquema del respaldo real y se confirmó el bloqueo de migración por IDs enteros. Se adaptaron 005, 006 y 010 al tipo de las PK y se corrigieron las consultas de sesiones y entidades. En PostgreSQL aislado se aplicaron 001–013 y se conciliaron todas las columnas históricas de 8 choferes, 12 pasajeros, 35 viajes y 2 tarifas, sin diferencias. En una base nueva se probaron 000–013 con UUID. En HTTP local se validaron acceso de operador, lista y documentos de chofer por ID entero y búsqueda regional. El usuario confirmó que los 8 choferes fueron informados y que las APK anteriores serán reemplazadas. En Supabase producción se verificaron 35 viajes, de los cuales 20 siguen abiertos: 12 solicitados, 2 en camino y 6 en viaje (uno con cierre manual). Son del 11 al 28 de noviembre de 2026. Con autorización expresa se generó y verificó un respaldo cifrado fresco, se cancelaron los 20 viajes abandonados y se protegió la auditoría con RLS. La conciliación confirmó 35 viajes preservados, 0 activos, 4 finalizados, importes y comisiones intactos, ningún chofer afectado en estado ocupado y coincidencia de los 8 IDs y hashes con el respaldo restaurado. Se preparó un contenedor para Node y OSRM con el grafo de Casilda. En prueba de arranque con límite de 512 MB y 0,1 CPU respondió una ruta real y el backend local respondió HTTP 200, con 234 MB de memoria observada. El usuario informó que el operador entra libre. En la copia V2 el panel solicita correo y contraseña y la regresión local de AUT-01 pasó. El propietario pidió acceso directo desde computadoras autorizadas. Se implementó autorización inicial por navegador en AUT-02, sin cambios en las APK ni en el esquema para esta incorporación. GitHub confirmó main en a14a15f y permiso de escritura. Se verificó acceso a la consola del panel de Render. Pendientes un respaldo fresco con conexión ingresada en el formulario protegido, comprobación de pausa y de cero viajes activos, cuenta inicial del administrador, migraciones V2, publicación controlada, actualización y validación de backend, OSRM y panel en Render. PUSH-01 remoto sigue pendiente y queda fuera de la aceptación de esta prueba.
+- **Resultado de las pruebas** · Se verificó GitHub CLI y se publicó 4f372fe en alberdi-v2-actualizacion. Se confirmó por Git que main sigue en a14a15f. Respaldo de producción cifrado y verificado según PRU-02. Los dos APK históricos de EAS corresponden a 5cd75bb y sus clientes no envían tokens para HTTP ni Socket.IO, requeridos por V2. El corte en Render y las migraciones siguen bloqueados hasta tener apps compatibles listas para una actualización coordinada. Se recuperaron y verificaron las claves originales EAS. Las claves nativas de Maps se crearon y quedaron en EAS sin cambiar la facturación. Los cuatro archivos release con versionCode 2 y firmas originales se generaron y verificaron según PLAY-02. Sin publicación en Google Play. El cambio en Supabase y Render queda pendiente de compatibilidad de esquema y clientes instalados. Las ramas de preparación quedaron publicadas hasta dd4d91e. Se inspeccionó el esquema del respaldo real y se confirmó el bloqueo de migración por IDs enteros. Se adaptaron 005, 006 y 010 al tipo de las PK y se corrigieron las consultas de sesiones y entidades. En PostgreSQL aislado se aplicaron 001–013 y se conciliaron todas las columnas históricas de 8 choferes, 12 pasajeros, 35 viajes y 2 tarifas, sin diferencias. En una base nueva se probaron 000–013 con UUID. En HTTP local se validaron acceso de operador, lista y documentos de chofer por ID entero y búsqueda regional. El usuario confirmó que los 8 choferes fueron informados y que las APK anteriores serán reemplazadas. En Supabase producción se verificaron 35 viajes, de los cuales 20 siguen abiertos: 12 solicitados, 2 en camino y 6 en viaje (uno con cierre manual). Son del 11 al 28 de noviembre de 2026. Con autorización expresa se generó y verificó un respaldo cifrado fresco, se cancelaron los 20 viajes abandonados y se protegió la auditoría con RLS. La conciliación confirmó 35 viajes preservados, 0 activos, 4 finalizados, importes y comisiones intactos, ningún chofer afectado en estado ocupado y coincidencia de los 8 IDs y hashes con el respaldo restaurado. Se preparó un contenedor para Node y OSRM con el grafo de Casilda. En prueba de arranque con límite de 512 MB y 0,1 CPU respondió una ruta real y el backend local respondió HTTP 200, con 234 MB de memoria observada. El usuario informó que el operador entra libre. En la copia V2 el panel solicita correo y contraseña y la regresión local de AUT-01 pasó. El propietario pidió acceso directo desde computadoras autorizadas. Se implementó autorización inicial por navegador en AUT-02, sin cambios en las APK ni en el esquema para esta incorporación. GitHub confirmó main en a14a15f y permiso de escritura. Se verificó acceso a la consola del panel de Render. Pendientes un respaldo fresco con conexión ingresada en el formulario protegido, comprobación de pausa y de cero viajes activos, cuenta inicial del administrador, migraciones V2, publicación controlada, actualización y validación de backend, OSRM y panel en Render. PUSH-01 remoto sigue pendiente y queda fuera de la aceptación de esta prueba. El formulario de respaldo rechazó el destino antes de conectar. Queda pendiente obtener la URI del Session pooler del proyecto Alberdi y verificar el estado actual de producción. La regularización previa documentó 20 viajes cancelados y cero activos, con importes e historial preservados. La migración 014 de despacho requiere aplicación en el corte. Generar APK y AAB definitivas con las mejoras y las credenciales push del proyecto existente.
 - **Última actualización** · 2026-12-04

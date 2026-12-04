@@ -105,7 +105,7 @@ de operador, cotización, publicidad y solicitud continúan usando UUID.
    Proveer el administrador V2 con un hash bcrypt por un canal protegido y
    verificar el acceso. Verificar también el proveedor de rutas para el área,
    el almacenamiento de adjuntos y el enlace público de seguimiento.
-5. Omitir 000. Ejecutar los archivos numerados 001 a 013 que falten, con
+5. Omitir 000. Ejecutar los archivos numerados 001 a 014 que falten, con
    ON_ERROR_STOP, y registrar cada transacción completada. Detener el corte si
    cambia un dato histórico o falla una restricción. Comparar filas existentes,
    hashes de contraseña, IDs y secuencias con el respaldo inmediatamente anterior.

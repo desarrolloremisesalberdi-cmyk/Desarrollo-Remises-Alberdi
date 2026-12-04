@@ -103,11 +103,30 @@ const sessions = createSessions(db, digest => {
   io.of('/seguridad').in('sesion:' + digest).disconnectSockets(true);
 });
 installSecurityApi(app, { db, bcrypt, sessions, operatorOrigin, links: createTrackingLinks(db, findRoute) });
-const pushDevices = mode === 'test' && env.ALBERDI_PUSH_KEY &&
+const expoPushEnabled = mode === 'production' && Boolean(env.ALBERDI_EXPO_PUSH_ACCESS_TOKEN && env.ALBERDI_PUSH_KEY);
+const pushDevices = (mode === 'test' || expoPushEnabled) && env.ALBERDI_PUSH_KEY &&
   require('./push-device-store').createPushDeviceStore(db, env.ALBERDI_PUSH_KEY);
-const simulatedPush = mode === 'test' && require('./push-notifications').createSimulatedPush({
+const { createSimulatedPush, createExpoPushProvider } = require('./push-notifications');
+const simulatedPush = mode === 'test' && createSimulatedPush({
   db, store: pushDevices, resolveDigest: sessions.resolveDigest, provider: { async send() {} },
 });
+const expoPush = expoPushEnabled && createSimulatedPush({
+  db, store: pushDevices, resolveDigest: sessions.resolveDigest, providerName: 'expo',
+  provider: createExpoPushProvider(env.ALBERDI_EXPO_PUSH_ACCESS_TOKEN),
+});
+if (expoPush) {
+  app.post('/api/push/expo/vincular', sessions.requireRole('chofer', 'pasajero'), async (req, res) => {
+    const token = req.body?.token;
+    if (typeof token !== 'string' || !/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]{10,120}\]$/.test(token)) {
+      return res.status(400).json({ success: false });
+    }
+    const hash = require('node:crypto').createHash('sha256').update('expo-device:' + token).digest('hex');
+    const device = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
+    const linked = await pushDevices.register(req.identity, tokenDigest(bearerToken(req)), device, token, 'expo');
+    if (!linked) return res.status(409).json({ success: false });
+    res.status(204).end();
+  });
+}
 if (simulatedPush) {
   const participant = sessions.requireRole('chofer', 'pasajero');
   app.post('/api/push/simulado/vincular', participant, async (req, res) => {
@@ -176,6 +195,10 @@ function emitOperational(event, data) {
 function deliverOperational(event, data) {
   simulatedPush && simulatedPush.notify(event, data.viaje_id || data.id)
     .catch(error => logBackendError('Error en notificación simulada:', error));
+  if (expoPush && (event === 'new_ride_request' || event === 'driver_arrived')) {
+    expoPush.notify(event, data.viaje_id || data.id)
+      .catch(error => logBackendError('Error en notificación remota:', error));
+  }
   if (data.viaje) data = { ...data, viaje: withoutReceipt(data.viaje) };
   let target = io.to('equipo');
   const driver = data.chofer_id || data.chofer?.id || data.chofer_destinado_id;
@@ -478,8 +501,13 @@ app.post('/api/viajes/request', transactional(async (req, res) => {
 
 // Subir comprobante de pago anticipado (Pasajero)
 app.post('/api/viajes/comprobante', transactional(async (req, res) => {
-  const { viaje_id, comprobante_base64, pasajero_id } = req.body;
+  const { viaje_id, comprobante_base64 } = req.body;
   try {
+    const { rows: [current] } = await db.query('SELECT comprobante_estado FROM viajes WHERE id=$1', [viaje_id]);
+    if (!current) return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+    if (['enviado', 'aprobado'].includes(current.comprobante_estado)) {
+      return res.status(409).json({ success: false, error: 'El comprobante ya está en revisión o aprobado' });
+    }
     const result = await db.query(
       "UPDATE viajes SET comprobante_url = $1, comprobante_estado = 'enviado' WHERE id = $2 RETURNING *",
       [await attachments.save(comprobante_base64), viaje_id]
@@ -503,14 +531,17 @@ app.post('/api/viajes/comprobante', transactional(async (req, res) => {
 
 // Validar comprobante de pago (Chofer)
 app.post('/api/viajes/validar-comprobante', transactional(async (req, res) => {
-  const { viaje_id, chofer_id, estado } = req.body; // 'aprobado' | 'rechazado'
+  const { viaje_id, chofer_id, estado } = req.body;
+  if (!['aprobado', 'rechazado'].includes(estado)) {
+    return res.status(400).json({ success: false, error: 'Estado de comprobante inválido' });
+  }
   try {
     const result = await db.query(
-      "UPDATE viajes SET comprobante_estado = $1 WHERE id = $2 RETURNING *",
+      "UPDATE viajes SET comprobante_estado = $1 WHERE id = $2 AND comprobante_url IS NOT NULL AND comprobante_estado IN ('enviado', $1) RETURNING *",
       [estado, viaje_id]
     );
     if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+      return res.status(409).json({ success: false, error: 'El comprobante ya cambió de estado o no está disponible' });
     }
     const viaje = result.rows[0];
     emitOperational('comprobante_validado', {
@@ -847,6 +878,10 @@ app.post('/api/choferes/logout', async (req, res) => {
   }
 });
 
+const phoneDispatch = require('./phone-dispatch').installPhoneDispatch(app, {
+  db, transactional, emitOperational, validId, validEntityId, routePoint, coverageConfig, withinCoverage,
+});
+
 // Aceptar un viaje (Chofer)
 app.post('/api/viajes/accept', transactional(async (req, res) => {
   const { viaje_id, chofer_id } = req.body;
@@ -1061,6 +1096,10 @@ app.post('/api/viajes/cancel', transactional(async (req, res) => {
     );
     const viajeCancelado = result.rows[0];
     if (!viajeCancelado) return res.status(409).json({ success: false, error: 'El viaje no se puede cancelar' });
+    if (viajeCancelado.usuario_id == null && ['operador', 'administrador'].includes(req.identity.role) &&
+        await phoneDispatch.ready()) {
+      await phoneDispatch.record(viaje_id, req.identity.id, 'cancelacion', targetChoferId || viajeActual.oferta_chofer_id);
+    }
 
     if (targetChoferId) {
       const chRes = await db.query(
@@ -1081,7 +1120,7 @@ app.post('/api/viajes/cancel', transactional(async (req, res) => {
     emitOperational('ride_cancelled', {
       viaje_id: viajeCancelado.id,
       pasajero_id: viajeCancelado.usuario_id,
-      chofer_id: targetChoferId,
+      chofer_id: targetChoferId || viajeActual.oferta_chofer_id,
       cancelado_por
     });
 
@@ -1256,6 +1295,9 @@ app.post('/api/viajes/request-manual-close', transactional(async (req, res) => {
 // Forzar cierre de viaje con monto manual (Operador -> Viaje)
 app.post('/api/viajes/force-close', transactional(async (req, res) => {
   const { viaje_id, monto_manual } = req.body;
+  if (typeof monto_manual !== 'number' || !Number.isFinite(monto_manual) || monto_manual < 0) {
+    return res.status(400).json({ success: false, error: 'Ingresá el importe real del viaje' });
+  }
   try {
     const viajeRes = await db.query('SELECT * FROM viajes WHERE id = $1', [viaje_id]);
     if (viajeRes.rows.length === 0) return res.json({ success: false, error: 'Viaje no encontrado' });
@@ -1280,6 +1322,9 @@ app.post('/api/viajes/force-close', transactional(async (req, res) => {
 
     const viajeActualizado = result.rows[0];
     if (!viajeActualizado) return res.status(409).json({ success: false, error: 'El viaje no se puede finalizar' });
+    if (viajeActualizado.usuario_id == null && await phoneDispatch.ready()) {
+      await phoneDispatch.record(viaje_id, req.identity.id, 'cierre_manual', viajeActualizado.chofer_id);
+    }
 
     // Volver a poner al chofer libre automáticamente
     await db.query(
@@ -1431,14 +1476,14 @@ app.post('/api/viajes/confirmar-llegada', transactional(async (req, res) => {
 app.get('/api/viajes/activo', async (req, res) => {
   const { id, role } = req.identity;
   const { rows } = await db.query(
-    "SELECT v.*, u.nombre AS pasajero_nombre, c.id AS movil_id, c.nombre AS movil_nombre, c.apellido AS movil_apellido, c.numero_movil, c.vehiculo_modelo, c.vehiculo_patente, c.lat, c.lng, c.ultima_conexion, to_jsonb(c)->>'gps_actualizado_en' AS gps_actualizado_en FROM viajes v LEFT JOIN usuarios u ON u.id = v.usuario_id LEFT JOIN choferes c ON c.id = v.chofer_id WHERE (CASE WHEN $2 = 'pasajero' THEN v.usuario_id = $1 ELSE v.chofer_id = $1 OR (v.estado = 'solicitado' AND v.oferta_chofer_id = $1) END) AND v.estado = ANY($3) AND (v.estado <> 'solicitado' OR v.oferta_vence_en > clock_timestamp()) ORDER BY (v.estado <> 'solicitado') DESC, v.created_at DESC LIMIT 1",
+    "SELECT v.*, u.nombre AS pasajero_nombre, c.id AS movil_id, c.nombre AS movil_nombre, c.apellido AS movil_apellido, c.numero_movil, c.vehiculo_modelo, c.vehiculo_patente, CASE WHEN $2 = 'pasajero' AND v.metodo_pago = 'transferencia' THEN c.datos_pago END AS datos_pago_chofer, c.lat, c.lng, c.ultima_conexion, to_jsonb(c)->>'gps_actualizado_en' AS gps_actualizado_en FROM viajes v LEFT JOIN usuarios u ON u.id = v.usuario_id LEFT JOIN choferes c ON c.id = v.chofer_id WHERE (CASE WHEN $2 = 'pasajero' THEN v.usuario_id = $1 ELSE v.chofer_id = $1 OR (v.estado = 'solicitado' AND v.oferta_chofer_id = $1) END) AND v.estado = ANY($3) AND (v.estado <> 'solicitado' OR v.oferta_vence_en > clock_timestamp()) ORDER BY (v.estado <> 'solicitado') DESC, v.created_at DESC LIMIT 1",
     [id, role, activeStates]
   );
   const row = rows[0];
   if (!row) return res.json({ success: true, viaje: null });
-  const { movil_id, movil_nombre, movil_apellido, numero_movil, vehiculo_modelo, vehiculo_patente, lat, lng, ultima_conexion, gps_actualizado_en, solicitud_clave, ...viaje } = row;
-  const chofer = movil_id ? { id: movil_id, nombre: movil_nombre, apellido: movil_apellido, numero_movil, vehiculo_modelo, vehiculo_patente, lat, lng, ultima_conexion, gps_actualizado_en, ubicacion_desactualizada: !gps_actualizado_en || Date.now() - new Date(gps_actualizado_en).getTime() > 60_000 } : null;
-  res.json({ success: true, viaje, chofer });
+  const { movil_id, movil_nombre, movil_apellido, numero_movil, vehiculo_modelo, vehiculo_patente, lat, lng, ultima_conexion, gps_actualizado_en, solicitud_clave, datos_pago_chofer, ...viaje } = row;
+  const chofer = movil_id ? { id: movil_id, nombre: movil_nombre, apellido: movil_apellido, numero_movil, vehiculo_modelo, vehiculo_patente, ...(datos_pago_chofer ? { datos_pago: datos_pago_chofer } : {}), lat, lng, ultima_conexion, gps_actualizado_en, ubicacion_desactualizada: !gps_actualizado_en || Date.now() - new Date(gps_actualizado_en).getTime() > 60_000 } : null;
+  res.json({ success: true, viaje: withoutReceipt(viaje), chofer });
 });
 
 app.get('/api/viajes/pasajero/:id', async (req, res) => {
@@ -1486,19 +1531,48 @@ app.get('/api/choferes', async (req, res) => {
 
 // Endpoint de Finanzas / Historial de Viajes para Admin
 app.get('/api/finanzas/admin', async (req, res) => {
+  const { desde, hasta, chofer, pagina = '1' } = req.query;
+  const page = Number(pagina);
+  const pageSize = 50;
+  const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+  if (typeof pagina !== 'string' || !/^\d+$/.test(pagina) || !Number.isSafeInteger(page * pageSize) || page < 1 ||
+      ((desde !== undefined || hasta !== undefined) && (!validDate(desde) || !validDate(hasta) || desde >= hasta)) ||
+      (chofer !== undefined && chofer !== 'sin_asignar' && (typeof chofer !== 'string' || !validEntityId(chofer)))) {
+    return res.status(400).json({ success: false, error: 'Filtros de finanzas inválidos' });
+  }
   try {
     const result = await db.query(`
-      SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km, 
+      WITH filtrados AS (
+        SELECT * FROM viajes
+        WHERE ($1::timestamptz IS NULL OR created_at >= $1 AND created_at < $2::timestamptz)
+          AND ($3::text IS NULL OR ($3 = 'sin_asignar' AND chofer_id IS NULL) OR chofer_id::text = $3)
+      ),
+      detalle AS (
+      SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km,
              v.metodo_pago, (v.comprobante_url IS NOT NULL) AS tiene_comprobante, v.comprobante_estado, v.created_at as fecha,
              c.nombre as chofer_nombre, c.apellido as chofer_apellido, c.numero_movil,
              u.nombre as pasajero_nombre, u.apellido as pasajero_apellido
-      FROM viajes v
+      FROM filtrados v
       LEFT JOIN choferes c ON v.chofer_id = c.id
       LEFT JOIN usuarios u ON v.usuario_id = u.id
-      ORDER BY v.created_at DESC
-      LIMIT 500
-    `);
-    res.json({ success: true, viajes: result.rows });
+      ORDER BY v.created_at DESC, v.id DESC
+      LIMIT $4 OFFSET $5
+      )
+      SELECT (SELECT coalesce(json_agg(d ORDER BY d.fecha DESC, d.id DESC), '[]') FROM detalle d) AS viajes,
+             count(*) AS registros,
+             count(*) FILTER (WHERE estado = 'finalizado') AS finalizados,
+             coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'), 0) AS recaudacion,
+             coalesce(sum(comision_admin) FILTER (WHERE estado = 'finalizado'), 0) AS comision,
+             coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'
+               AND metodo_pago IN ('mercadopago', 'transferencia')), 0) AS digital,
+             coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'
+               AND coalesce(metodo_pago, '') NOT IN ('mercadopago', 'transferencia')), 0) AS efectivo
+      FROM filtrados
+    `, [desde ?? null, hasta ?? null, chofer ?? null, pageSize, (page - 1) * pageSize]);
+    const { viajes, registros, finalizados, recaudacion, comision, digital, efectivo } = result.rows[0];
+    res.json({ success: true, viajes, registros: Number(registros), pagina: page, porPagina: pageSize,
+      totales: { finalizados: Number(finalizados), recaudacion, comision, digital, efectivo } });
   } catch (error) {
     logBackendError('Error al obtener finanzas:', error);
     res.status(500).json({ success: false, error: 'Error al obtener finanzas' });

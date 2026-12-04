@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { createSimulatedPush } = require('../../backend/push-notifications');
+const { createSimulatedPush, createExpoPushProvider } = require('../../backend/push-notifications');
 
 async function main() {
   const tripId = randomUUID();
@@ -57,6 +57,28 @@ async function main() {
   const countAfterInvalid = messages.length;
   await push.notify('ride_cancelled', randomUUID());
   assert.equal(messages.length, countAfterInvalid);
+  const expo = createExpoPushProvider('credencial-ficticia');
+  const realFetch = globalThis.fetch;
+  try {
+    let code = 'ok';
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, 'https://exp.host/--/api/v2/push/send');
+      const payload = JSON.parse(options.body);
+      assert.deepEqual(payload.data, { offerId: tripId, expiresAt: validUntil.toISOString() });
+      assert.equal(payload.expiration, Math.floor(validUntil.getTime() / 1000));
+      assert.equal(payload.channelId, 'alberdi-ofertas-v1');
+      assert.equal(payload.sound, 'oferta-alberdi.wav');
+      assert.equal(payload.priority, 'high');
+      return { ok: true, json: async () => ({ data: code === 'ok'
+        ? { status: 'ok' } : { status: 'error', details: { error: code } } }) };
+    };
+    const offer = { title: 'Alberdi', body: 'Oferta', event: 'new_ride_request', offerId: tripId, expiresAt: validUntil.toISOString() };
+    await expo.send('ExpoPushToken[solo-test]', offer);
+    code = 'DeviceNotRegistered';
+    assert.deepEqual(await expo.send('ExpoPushToken[solo-test]', offer), { invalidDevice: true });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   console.log('OK push simulado: destinatario, deduplicación, vigencia, anulación, revocación, desvinculación y eventos de pasajero');
 }
 

@@ -2,7 +2,7 @@ import AdvertisementBanner from '../AdvertisementBanner';
 import { useRouteAnchor } from '../use-route-anchor';
 import { useNativeNotifications, alertValidOffer } from '../native-notifications';
 import { useActiveTrip } from '../use-active-trip';
-import { attachSessionSocket, readAttachment, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
+import { attachSessionSocket, readAttachment, readTripReceipt, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
 import { API_URL as SOCKET_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Alert, AppState, Image, Dimensions, Vibration, ActivityIndicator, Modal, Linking, Platform } from 'react-native';
@@ -135,6 +135,22 @@ export default function MainScreen({ route, navigation }) {
     });
   });
   useNativeNotifications(refreshTrip);
+
+  useEffect(() => {
+    let current = true;
+    const id = activeTrip?.id;
+    const status = activeTrip?.comprobante_estado;
+    if (!id || status === undefined) return;
+    setComprobanteAprobado(status === 'aprobado');
+    if (status === 'enviado') {
+      readTripReceipt(id).then(image => {
+        if (current && image) setComprobanteRecibido(image);
+      }).catch(() => {});
+    } else {
+      setComprobanteRecibido(null);
+    }
+    return () => { current = false; };
+  }, [activeTrip?.id, activeTrip?.comprobante_estado]);
 
   useEffect(() => onSessionLost(() => navigation.replace('Login')), [navigation]);
   useEffect(() => { locationRef.current = location; }, [location]);

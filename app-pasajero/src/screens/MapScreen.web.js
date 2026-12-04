@@ -14,6 +14,8 @@ const socket = attachSessionSocket(io(API_URL, { autoConnect: false, auth: callb
 
 const CASILDA_LOCATION = '-33.044167,-61.168056';
 const CASILDA_RADIUS = 12000;
+const receiptFormat = /^(image\/(jpeg|png|webp))$/;
+const receiptLimit = 5 * 1024 * 1024;
 
 export default function MapScreen({ route, navigation }) {
   const [panelReducido, setPanelReducido] = useState(false);
@@ -23,6 +25,10 @@ export default function MapScreen({ route, navigation }) {
   const [viajeId, setViajeId] = useState(null);
   const [mensajeEspera, setMensajeEspera] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('efectivo');
+  const [receipt, setReceipt] = useState(null);
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
   
   const [modalLargaDistancia, setModalLargaDistancia] = useState(false);
   const [destinosFijos, setDestinosFijos] = useState([]);
@@ -118,32 +124,8 @@ export default function MapScreen({ route, navigation }) {
         }
         setEstadoViaje(`¡El chofer ${data.chofer.nombre} ${data.chofer.apellido} está en camino!\nMóvil #${data.chofer.numero_movil} - ${data.chofer.vehiculo_modelo} (Patente: ${data.chofer.vehiculo_patente})`);
         setChoferAsignado(data.chofer);
-        let requierePagoAnticipado = false;
-        if (data.viaje && data.viaje.costo_fijo) {
-          requierePagoAnticipado = true;
-        } else if (data.viaje && data.viaje.origen_lat && data.viaje.origen_lng) {
-          const R = 6371; 
-          const lat1 = data.viaje.origen_lat;
-          const lon1 = data.viaje.origen_lng;
-          const lat2 = -33.044167; // Casilda
-          const lon2 = -61.168056;
-          const dLat = (lat2 - lat1) * (Math.PI / 180);
-          const dLon = (lon2 - lon1) * (Math.PI / 180);
-          const a = 
-            Math.sin(dLat/2) * Math.sin(dLat/2) +
-            Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) * 
-            Math.sin(dLon/2) * Math.sin(dLon/2); 
-          const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
-          const dist = R * c;
-          
-          if (dist > 15) { // Más de 15km de Casilda
-            requierePagoAnticipado = true;
-          }
-        }
-
-        if (requierePagoAnticipado && data.chofer.datos_pago) {
-          window.alert(`Pago Anticipado Requerido\n\nComo tu viaje es de larga distancia o fuera de la ciudad, se requiere pago anticipado.\nPor favor transfiere al Alias del chofer: ${data.chofer.datos_pago} y envía el comprobante por WhatsApp al operador.`);
-        }
+        setReceipt(data.viaje?.metodo_pago === 'transferencia'
+          ? { id: data.viaje_id || data.viaje.id, estado: data.viaje.comprobante_estado, alias: data.chofer.datos_pago } : null);
         try {
           const audio = new window.Audio('https://actions.google.com/sounds/v1/alarms/beep_short.ogg');
           audio.play();
@@ -161,6 +143,11 @@ export default function MapScreen({ route, navigation }) {
           audio.play();
         } catch (e) {}
       }
+    });
+
+    socket.on('comprobante_validado', data => {
+      if (String(data.viaje_id) !== String(currentTrip.current.id)) return;
+      setReceipt(previous => previous && { ...previous, estado: data.estado });
     });
 
     socket.on('ride_finished', (data) => {
@@ -228,6 +215,7 @@ export default function MapScreen({ route, navigation }) {
     return () => {
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       socket.off('ride_accepted');
+      socket.off('comprobante_validado');
       socket.off('ride_started');
       socket.off('ride_finished');
       socket.off('toggle_espera');
@@ -574,7 +562,8 @@ export default function MapScreen({ route, navigation }) {
           chofer_destinado_id: choferDestinado ? choferDestinado.id : null,
           origen_direccion: origenTexto || '',
           destino_direccion: destinoTexto,
-          cotizacion_id: validQuote.id
+          cotizacion_id: validQuote.id,
+          metodo_pago: paymentMethod
         }),
       });
       
@@ -640,7 +629,9 @@ export default function MapScreen({ route, navigation }) {
           origen_direccion: origenTexto,
           destino_direccion: destinoFijo.nombre_destino || destinoFijo.nombre,
           destino_fijo_id: destinoFijo.id,
-          costo_fijo: destinoFijo.precio
+          costo_fijo: destinoFijo.precio,
+          es_fuera_de_casilda: true,
+          metodo_pago: paymentMethod
         }),
       });
       const data = await response.json();
@@ -687,6 +678,8 @@ export default function MapScreen({ route, navigation }) {
       setMensajeEspera(viaje.espera_iniciada_en ? `El chofer está en espera... (${minutos} min)` : null);
     }
     if (!pendiente && chofer) {
+      setReceipt(viaje.metodo_pago === 'transferencia'
+        ? { id: viaje.id, estado: viaje.comprobante_estado, alias: chofer.datos_pago } : null);
       setChoferAsignado(previous => ({ ...(previous?.id === chofer.id ? previous : {}), ...chofer }));
       setChoferEsperado(null);
     }
@@ -707,6 +700,47 @@ export default function MapScreen({ route, navigation }) {
       alert(error.message || 'No se pudo abrir WhatsApp.');
     }
   };
+
+  const uploadReceipt = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !receipt || uploadingReceipt) return;
+    if (!receiptFormat.test(file.type) || file.size > receiptLimit) {
+      setReceiptError('Elegí una imagen JPG, PNG o WebP de hasta 5 MiB.');
+      return;
+    }
+    const id = receipt.id;
+    setUploadingReceipt(true);
+    setReceiptError('');
+    try {
+      const image = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      if (String(id) !== String(currentTrip.current.id)) return;
+      const response = await apiFetch(API_URL + '/api/viajes/comprobante', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viaje_id: id, comprobante_base64: image }),
+      });
+      if (!response.ok) throw new Error();
+      setReceipt(previous => previous === receipt ? { ...previous, estado: 'enviado' } : previous);
+    } catch {
+      setReceiptError('No se pudo enviar el comprobante. Volvé a intentarlo.');
+    } finally {
+      setUploadingReceipt(false);
+    }
+  };
+  const paymentSelector = (
+    <label style={{ color: '#f8fafc' }}>
+      Medio de pago{' '}
+      <select value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)}>
+        <option value="efectivo">Efectivo</option>
+        <option value="transferencia">Transferencia</option>
+      </select>
+    </label>
+  );
 
   const handlePayment = async (metodo) => {
     if (!paymentData) return;
@@ -814,6 +848,28 @@ export default function MapScreen({ route, navigation }) {
               <Text style={{ marginTop: 10, color: '#f59e0b', fontWeight: 'bold', textAlign: 'center' }}>
                 ⏳ {mensajeEspera}
               </Text>
+            )}
+            {receipt && String(receipt.id) === String(viajeId) && !estadoViaje.includes('finalizado') && (
+              <View style={{ marginTop: 10, gap: 6 }}>
+                {receipt.alias && (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Text selectable style={{ color: '#f8fafc' }}>Alias / CBU {receipt.alias}</Text>
+                    <button type="button" onClick={() => navigator.clipboard.writeText(receipt.alias)
+                      .catch(() => setReceiptError('Seleccioná el alias para copiarlo.'))}>Copiar</button>
+                  </View>
+                )}
+                {['aprobado', 'enviado'].includes(receipt.estado) ? (
+                  <Text accessibilityRole="status" style={{ color: '#f8fafc' }}>
+                    {receipt.estado === 'aprobado' ? 'Comprobante aprobado' : 'Comprobante en revisión'}
+                  </Text>
+                ) : (
+                  <label style={{ color: '#f8fafc' }}>
+                    {receipt.estado === 'rechazado' ? 'Comprobante rechazado. Adjuntá otra imagen.' : 'Adjuntar comprobante'}{' '}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingReceipt} onChange={uploadReceipt} />
+                  </label>
+                )}
+                {receiptError && <Text accessibilityRole="alert" style={{ color: '#fecaca' }}>{receiptError}</Text>}
+              </View>
             )}
             {choferAsignado && !estadoViaje.includes('finalizado') && (
               <TouchableOpacity
@@ -1092,6 +1148,7 @@ export default function MapScreen({ route, navigation }) {
             </View>
 
             {/* Opción 1: Asignar el más rápido */}
+            {paymentSelector}
             <TouchableOpacity 
               style={{
                 backgroundColor: '#10b981',
@@ -1337,6 +1394,7 @@ export default function MapScreen({ route, navigation }) {
                       <Text style={{ color: '#ffffff', marginBottom: 10, fontWeight: 'bold', fontSize: 14 }}>
                         Destinos Fijos / Larga Distancia:
                       </Text>
+                      {paymentSelector}
                       {destinosFijos.map((destino) => (
                         <TouchableOpacity 
                           key={destino.id} 

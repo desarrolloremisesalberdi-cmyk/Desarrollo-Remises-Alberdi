@@ -2,7 +2,7 @@ import AdvertisementBanner from '../AdvertisementBanner';
 import { useRouteAnchor } from '../use-route-anchor';
 import { RoutePreview } from '../RoutePreview';
 import { useActiveTrip } from '../use-active-trip';
-import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
+import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, clearSession, readTripReceipt } from '../session';
 import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, Alert, useColorScheme, Image } from 'react-native';
@@ -18,6 +18,9 @@ export default function MainScreen({ route, navigation }) {
   const [viajeTelefonicoActivo, setViajeTelefonicoActivo] = useState(false);
   const [incomingRide, setIncomingRide] = useState(null);
   const [activeTrip, setActiveTrip] = useState(null);
+  const [receipt, setReceipt] = useState(null);
+  const [reviewingReceipt, setReviewingReceipt] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
   const [driverGps, setDriverGps] = useState(null);
   const [tripQuote, setTripQuote] = useState(null);
   const [location, setLocation] = useState(() => route?.params?.initialLocation || { latitude: -33.044167, longitude: -61.168056 });
@@ -104,7 +107,7 @@ export default function MainScreen({ route, navigation }) {
   const activeTripRef = useRef(activeTrip);
   const viajeTelefonicoRef = useRef(viajeTelefonicoActivo);
 
-  useActiveTrip(socket, ({ viaje, chofer: gps }) => {
+  const refreshTrip = useActiveTrip(socket, ({ viaje, chofer: gps }) => {
     setDriverGps(gps || null);
     const pendiente = viaje?.estado === 'solicitado';
     if (viaje && Object.hasOwn(viaje, 'espera_iniciada_en')) {
@@ -118,6 +121,38 @@ export default function MainScreen({ route, navigation }) {
       return { ...(previous?.id === viaje.id ? previous : {}), ...viaje, estado };
     });
   });
+
+  useEffect(() => {
+    let current = true;
+    const id = activeTrip?.id;
+    if (id && activeTrip.comprobante_estado === 'enviado') {
+      readTripReceipt(id).then(image => {
+        if (current && image) setReceipt({ id, image });
+      }).catch(() => {
+        if (current) setReceiptError('No se pudo abrir el comprobante');
+      });
+    }
+    return () => { current = false; };
+  }, [activeTrip?.id, activeTrip?.comprobante_estado]);
+
+  async function reviewReceipt(estado) {
+    const id = activeTrip?.id;
+    if (!id || reviewingReceipt) return;
+    setReviewingReceipt(true);
+    setReceiptError('');
+    try {
+      const response = await apiFetch(API_URL + '/api/viajes/validar-comprobante', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viaje_id: id, estado }),
+      });
+      if (!response.ok) throw new Error();
+      refreshTrip();
+    } catch {
+      setReceiptError('No se pudo actualizar el comprobante');
+    } finally {
+      setReviewingReceipt(false);
+    }
+  }
 
   useEffect(() => onSessionLost(() => navigation.replace('Login')), [navigation]);
   useEffect(() => {
@@ -1131,6 +1166,20 @@ export default function MainScreen({ route, navigation }) {
 
       <View style={[styles.bottomCard, { backgroundColor: theme.cardBg, paddingBottom: 40 }]}>
         <AdvertisementBanner visible={!activeTrip && !incomingRide && !viajeTelefonicoActivo && !isOnline} />
+        {activeTrip?.comprobante_estado === 'enviado' && receipt?.id === activeTrip.id && (
+          <View style={{ padding: 12, gap: 8 }}>
+            <Text style={{ color: '#f8fafc' }}>Comprobante de transferencia</Text>
+            <Image accessibilityLabel="Comprobante de transferencia" source={{ uri: receipt.image }}
+              resizeMode="contain" style={{ height: 160, width: '100%' }} />
+            <TouchableOpacity accessibilityRole="button" disabled={reviewingReceipt} onPress={() => reviewReceipt('aprobado')}>
+              <Text style={{ color: '#6ee7b7' }}>Aprobar comprobante</Text>
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" disabled={reviewingReceipt} onPress={() => reviewReceipt('rechazado')}>
+              <Text style={{ color: '#fca5a5' }}>Rechazar comprobante</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {activeTrip && receiptError && <Text accessibilityRole="alert" style={{ color: '#fca5a5' }}>{receiptError}</Text>}
         {/* Barra superior estilo bottom-sheet */}
         <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: !panelReducido }}
           onPress={() => setPanelReducido(value => !value)} style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 8 }}>

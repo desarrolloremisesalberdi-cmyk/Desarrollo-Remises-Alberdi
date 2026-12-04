@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { API_URL } from './config';
+import { apiFetch, sessionToken } from './session';
+import appConfig from '../app.json';
 
 const channel = 'alberdi-viajes-v1';
 
@@ -27,7 +30,19 @@ export function useNativeNotifications(refreshTrip) {
       await prepareChannel();
       if (!mounted) return;
       const current = await Notifications.getPermissionsAsync();
-      if (!current.granted && current.canAskAgain) await Notifications.requestPermissionsAsync();
+      const permission = !current.granted && current.canAskAgain
+        ? await Notifications.requestPermissionsAsync() : current;
+      const session = sessionToken();
+      if (!mounted || !session || !permission.granted || Platform.OS !== 'android' ||
+          process.env.EXPO_PUBLIC_ALBERDI_ENV !== 'production') return;
+      const { data: token } = await Notifications.getExpoPushTokenAsync({
+        projectId: appConfig.expo.extra.eas.projectId,
+      });
+      if (!mounted || session !== sessionToken()) return;
+      await apiFetch(API_URL + '/api/push/expo/vincular', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
     }
     enable().catch(() => {});
     function resume() {

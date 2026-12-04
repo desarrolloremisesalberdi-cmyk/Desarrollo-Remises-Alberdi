@@ -85,6 +85,99 @@ boot().then(async port=>{
  }
  const owner=await passenger('titular'), other=await passenger('ajeno');
  const operator=await staff('operador'), administrator=await staff('administrador');
+ if (process.argv.includes('--push-expo')) {
+  const {createPushDeviceStore}=require('../../backend/push-device-store');
+  const store=createPushDeviceStore(db,crypto.randomBytes(32).toString('hex'));
+  const identity={id:owner.id,role:'pasajero'}, otherIdentity={id:other.id,role:'pasajero'};
+  const device=crypto.randomUUID(), token='ExpoPushToken[ensayo-sin-red]';
+  try {
+   assert.equal(await store.register(identity,tokenDigest(owner.token),device,token,'expo'),true);
+   assert.equal((await store.list('pasajero',owner.id,'expo'))[0][1].token,token);
+   assert.deepEqual(await store.list('pasajero',owner.id),[]);
+   assert.equal(await store.register(otherIdentity,tokenDigest(other.token),device,token,'expo'),false);
+   await call('/api/seguridad/sesion/cerrar',204,owner.token,{});
+   assert.deepEqual(await store.list('pasajero',owner.id,'expo'),[]);
+   assert.equal(await store.register(otherIdentity,tokenDigest(other.token),device,token,'expo'),true);
+   assert.equal((await store.list('pasajero',other.id,'expo'))[0][1].token,token);
+  } finally {
+   await admin.query('DELETE FROM dispositivos_push WHERE id=$1',[device]);
+  }
+  await stop();
+  console.log('OK Expo: cifrado, recuperacion y aislamiento de sesiones');
+  process.exit(0);
+ }
+ if (process.argv.includes('--telefonicos')) {
+  const origin={lat:-33.041234,lng:-61.167234,direccion:'Origen de ensayo'};
+  const destination={lat:-33.05,lng:-61.17,direccion:'Destino de ensayo'};
+  async function phoneDriver() {
+   const dni='93'+crypto.randomInt(100000,999999);
+   const {chofer}=await call('/api/choferes/register',200,operator,{
+    nombre:'Chofer',apellido:'Teléfono',dni,clave:secret,numero_movil:Number(dni.slice(2))
+   });
+   const {session}=await call('/api/choferes/login',200,null,{dni,clave:secret,lat:origin.lat,lng:origin.lng});
+   return {id:chofer.id,token:session.token};
+  }
+  const first=await phoneDriver(), second=await phoneDriver();
+  const url='/api/viajes/telefonicos';
+  const body={origen:origin,destino:destination,chofer_id:first.id,solicitud_clave:crypto.randomUUID()};
+  await call(url,403,owner.token,body);
+  const {viaje}=await call(url,201,operator,body);
+  assert.equal((await call(url,200,operator,body)).viaje.id,viaje.id);
+  const status=async()=> (await call(url,200,operator)).viajes.find(item=>item.id===viaje.id);
+  assert.equal((await status()).oferta_chofer_id,first.id);
+  assert.equal((await status()).oferta_vigente,true);
+  await call(url+'/reasignar',409,operator,{viaje_id:viaje.id,chofer_id:second.id});
+  await call('/api/viajes/reject',200,first.token,{viaje_id:viaje.id});
+  assert.equal((await status()).oferta_vigente,false);
+  await call(url+'/reasignar',200,operator,{viaje_id:viaje.id,chofer_id:second.id});
+  await call('/api/viajes/accept',200,second.token,{viaje_id:viaje.id});
+  await call('/api/viajes/force-close',200,operator,{viaje_id:viaje.id,monto_manual:1025});
+  const {rows:[audit]}=await admin.query('SELECT movimientos FROM despacho_telefonico WHERE viaje_id=$1',[viaje.id]);
+  assert.deepEqual(audit.movimientos.map(item=>item.accion),['oferta_manual','reasignacion','cierre_manual']);
+  const auto=await call(url,201,operator,{...body,chofer_id:null,solicitud_clave:crypto.randomUUID()});
+  const offered=(await call(url,200,operator)).viajes.find(item=>item.id===auto.viaje.id);
+  assert.ok(offered.oferta_chofer_id);
+  await call('/api/viajes/cancel',200,operator,{viaje_id:auto.viaje.id});
+  assert.equal(await status(),undefined);
+  await stop();
+  console.log('OK despacho telefonico: alta, idempotencia, rechazo, reasignacion, cierre y auditoria');
+  process.exit(0);
+ }
+ if (process.argv.includes('--finanzas')) {
+  const { rows } = await admin.query(`
+    INSERT INTO viajes(estado,monto_calculado,comision_admin,metodo_pago,created_at)
+    SELECT CASE WHEN i=502 THEN 'cancelado' ELSE 'finalizado' END, 100, 15,
+           CASE WHEN i % 2=0 THEN 'transferencia' ELSE 'efectivo' END,
+           '2001-01-16T03:00:00Z'::timestamptz + (i-1) * interval '1 second'
+    FROM generate_series(1,502) i RETURNING id`);
+  try {
+   const bounds='desde=2001-01-16T03:00:00.000Z&hasta=2001-02-01T03:00:00.000Z';
+   const url='/api/finanzas/admin?chofer=sin_asignar&'+bounds;
+   await call(url,401);
+   await call(url+'&pagina=-1',400,operator);
+   const first=await call(url,200,operator);
+   const last=await call(url+'&pagina=11',200,operator);
+   assert.equal(first.registros,502);
+   assert.equal(first.viajes.length,50);
+   assert.equal(last.viajes.length,2);
+   assert.notEqual(first.viajes[0].id,last.viajes[0].id);
+   assert.deepEqual(last.totales,first.totales);
+   assert.equal(first.totales.finalizados,501);
+   assert.equal(Number(first.totales.recaudacion),50100);
+   assert.equal(Number(first.totales.comision),7515);
+   assert.equal(Number(first.totales.digital),25000);
+   assert.equal(Number(first.totales.efectivo),25100);
+   const previous=await call('/api/finanzas/admin?desde=2001-01-01T03:00:00.000Z&hasta=2001-01-16T03:00:00.000Z',200,operator);
+   assert.equal(previous.registros,0);
+   const otherDriver=await call('/api/finanzas/admin?chofer=2147483647&'+bounds,200,operator);
+   assert.equal(otherDriver.registros,0);
+  } finally {
+   await admin.query('DELETE FROM viajes WHERE id=ANY($1)',[rows.map(row=>row.id)]);
+  }
+  await stop();
+  console.log('OK Finanzas: 502 viajes, filtros, limites y conciliacion');
+  process.exit(0);
+ }
  const operatorOrigin=new URL(env.OPERATOR_WEB_URL).origin;
  const browserLogin=await realFetch(base+'/api/seguridad/sesion',{
   method:'POST', headers:{Origin:operatorOrigin,'Content-Type':'application/json'},
@@ -185,9 +278,24 @@ boot().then(async port=>{
  await call('/api/viajes/pasajero/'+owner.id,404,other.token);
  await call('/api/viajes/accept',200,driver,{viaje_id:ride.id,chofer_id:chofer.id});
  assert.equal((await active(owner.token)).estado,'en_camino');
+ await admin.query('UPDATE choferes SET datos_pago=$1 WHERE id=$2',['alberdi.ensayo',chofer.id]);
+ await call('/api/viajes/pay',200,owner.token,{viaje_id:ride.id,metodo_pago:'transferencia'});
+ assert.equal((await call('/api/viajes/activo',200,owner.token)).chofer.datos_pago,'alberdi.ensayo');
+ assert.equal((await call('/api/viajes/activo',200,driver)).chofer.datos_pago,undefined);
  await call('/api/viajes/comprobante',400,owner.token,{viaje_id:ride.id,comprobante_base64:'data:image/png;base64,AA=='});
  await call('/api/viajes/comprobante',400,owner.token,{viaje_id:ride.id,comprobante_base64:'data:image/png;base64,'+Buffer.alloc(5*1024*1024+1).toString('base64')});
  await call('/api/viajes/comprobante',200,owner.token,{viaje_id:ride.id,comprobante_base64:sampleImage});
+ const receiptState=await active(owner.token);
+ assert.equal(receiptState.comprobante_estado,'enviado');
+ assert.equal(receiptState.comprobante_url,undefined);
+ await call('/api/viajes/comprobante',409,owner.token,{viaje_id:ride.id,comprobante_base64:sampleImage});
+ await call('/api/viajes/validar-comprobante',400,driver,{viaje_id:ride.id,estado:'otro'});
+ await call('/api/viajes/validar-comprobante',200,driver,{viaje_id:ride.id,estado:'rechazado'});
+ assert.equal((await active(owner.token)).comprobante_estado,'rechazado');
+ await call('/api/viajes/comprobante',200,owner.token,{viaje_id:ride.id,comprobante_base64:sampleImage});
+ await call('/api/viajes/validar-comprobante',200,driver,{viaje_id:ride.id,estado:'aprobado'});
+ assert.equal((await active(owner.token)).comprobante_estado,'aprobado');
+ await call('/api/viajes/comprobante',409,owner.token,{viaje_id:ride.id,comprobante_base64:sampleImage});
  await call('/api/viajes/'+ride.id+'/comprobante',404,other.token);
  const receipt=await call('/api/viajes/'+ride.id+'/comprobante',200,driver);
  assert.equal((await read(200,driver,receipt.acceso)).dataUrl,sampleImage);

@@ -1,4 +1,4 @@
-const { createCipheriv, createHash, randomBytes } = require('node:crypto');
+const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('node:crypto');
 
 function createPushDeviceStore(db, key) {
   if (!/^[a-f0-9]{64}$/i.test(key || '')) throw new Error('Clave de cifrado push inválida');
@@ -19,7 +19,8 @@ function createPushDeviceStore(db, key) {
            token_cifrado = EXCLUDED.token_cifrado, actualizado_en = now(), desvinculado_en = NULL
          WHERE dispositivos_push.proveedor = EXCLUDED.proveedor AND EXISTS (
            SELECT FROM sesiones s WHERE s.token_digest = dispositivos_push.sesion_digest
-           AND CASE WHEN $6 = 'chofer' THEN s.chofer_id = $7 ELSE s.pasajero_id = $7 END
+           AND (s.revocada_en IS NOT NULL OR s.vence_en <= now()
+             OR CASE WHEN $6 = 'chofer' THEN s.chofer_id = $7 ELSE s.pasajero_id = $7 END)
          )`, [device, digest, provider, fingerprint, encrypted, identity.role, identity.id]);
       return result.rowCount === 1;
     } catch (error) {
@@ -35,12 +36,21 @@ function createPushDeviceStore(db, key) {
     return result.rowCount === 1;
   }
 
-  async function list(role, recipient) {
+  async function list(role, recipient, provider = 'simulado') {
     const result = await db.query(
-      `SELECT d.id, d.sesion_digest AS digest FROM dispositivos_push d JOIN sesiones s ON s.token_digest = d.sesion_digest
-       WHERE d.desvinculado_en IS NULL AND d.proveedor = 'simulado' AND s.revocada_en IS NULL AND s.vence_en > now()
-       AND CASE WHEN $1 = 'chofer' THEN s.chofer_id = $2 ELSE s.pasajero_id = $2 END`, [role, recipient]);
-    return result.rows.map(({ id, digest }) => [id, { digest, id: recipient, role }]);
+      `SELECT d.id, d.sesion_digest AS digest, d.token_cifrado AS encrypted
+       FROM dispositivos_push d JOIN sesiones s ON s.token_digest = d.sesion_digest
+       WHERE d.desvinculado_en IS NULL AND d.proveedor = $3 AND s.revocada_en IS NULL AND s.vence_en > now()
+       AND CASE WHEN $1 = 'chofer' THEN s.chofer_id = $2 ELSE s.pasajero_id = $2 END`, [role, recipient, provider]);
+    return result.rows.map(({ id, digest, encrypted }) => {
+      let token;
+      if (provider === 'expo') {
+        const decipher = createDecipheriv('aes-256-gcm', secret, encrypted.subarray(0, 12));
+        decipher.setAuthTag(encrypted.subarray(12, 28));
+        token = Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]).toString('utf8');
+      }
+      return [id, { digest, id: recipient, role, token }];
+    });
   }
 
   return { register, unlink, list };
