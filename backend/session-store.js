@@ -22,6 +22,19 @@ function bearerToken(req) {
 }
 
 function createSessions(db, disconnect = () => {}) {
+  async function enrollBrowser(invitation) {
+    const digest = tokenDigest(invitation);
+    if (!digest) return null;
+    const token = newToken();
+    const { rows } = await db.query(
+      `UPDATE sesiones s SET token_digest = $2, vence_en = now() + make_interval(secs => $3)
+       FROM operadores o WHERE s.token_digest = $1 AND s.operador_id = o.id AND o.activo
+         AND s.revocada_en IS NULL AND s.vence_en > now()
+       RETURNING o.id, o.rol AS role`,
+      [createHash('sha256').update('panel-enrollment:' + invitation).digest('hex'), browserDigest(token), trustedBrowserSeconds]
+    );
+    return rows[0] ? { ...rows[0], token } : null;
+  }
   async function issue(kind, id) {
     if (!Object.hasOwn(owners, kind)) throw new Error('Tipo de sesión inválido');
     const token = newToken();
@@ -125,7 +138,7 @@ function createSessions(db, disconnect = () => {}) {
     }
   }
 
-  return { issue, resolve, resolveDigest, trustBrowser, forgetBrowser,
+  return { issue, resolve, resolveDigest, trustBrowser, forgetBrowser, enrollBrowser,
     resolveBrowser: token => resolveDigest(browserDigest(token)),
     revoke, revokeOwner, requireRole, authenticateSocket };
 }

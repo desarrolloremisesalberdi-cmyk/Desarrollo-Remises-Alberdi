@@ -465,62 +465,48 @@ function Layout({ children }) {
   );
 }
 
+let operatorEnrollment;
+
+function enrollOperatorBrowser() {
+  const invitation = /^#autorizar-operador=([A-Za-z0-9_-]{43})$/.exec(window.location.hash)?.[1];
+  if (invitation) {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    operatorEnrollment = apiFetch(API_URL + '/api/seguridad/autorizar-navegador-operador', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invitacion: invitation }),
+    });
+  }
+  return operatorEnrollment;
+}
+
 function OperatorAccess({ children }) {
-  const [ready, setReady] = useState(Boolean(sessionToken()));
-  const [checking, setChecking] = useState(!sessionToken());
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(Boolean(sessionToken()) && !window.location.hash.startsWith('#autorizar-operador='));
+  const [checking, setChecking] = useState(!ready);
   useEffect(() => onSessionLost(() => setReady(false)), []);
   useEffect(() => {
     if (!checking) return;
     const attempt = new AbortController();
-    apiFetch(API_URL + '/api/seguridad/navegador-operador', {
-      method: 'POST', credentials: 'include', signal: attempt.signal,
-    }).then(async response => {
+    (async () => {
+      const enrollment = enrollOperatorBrowser();
+      if (enrollment && !(await enrollment).ok) return;
+      if (attempt.signal.aborted) return;
+      const response = await apiFetch(API_URL + '/api/seguridad/navegador-operador', {
+        method: 'POST', credentials: 'include', signal: attempt.signal,
+      });
       if (!response.ok) return;
       const data = await response.json();
       if (attempt.signal.aborted || !['operador', 'administrador'].includes(data.perfil?.rol)) return;
       keepSession(data.session);
       setReady(true);
-    }).catch(() => {}).finally(() => {
+    })().catch(() => {}).finally(() => {
       if (!attempt.signal.aborted) setChecking(false);
     });
     return () => attempt.abort();
   }, [checking]);
-  const submit = async event => {
-    event.preventDefault();
-    if (busy) return;
-    const values = new FormData(event.currentTarget);
-    setBusy(true);
-    setError('');
-    try {
-      const response = await apiFetch(API_URL + '/api/seguridad/sesion', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tipo: 'operador', identificador: values.get('email'), clave: values.get('clave'),
-          autorizarNavegador: values.has('autorizarNavegador') }),
-      });
-      if (!response.ok) throw new Error('No se pudo iniciar sesión.');
-      const data = await response.json();
-      if (!['operador', 'administrador'].includes(data.perfil?.rol)) throw new Error('Acceso denegado');
-      keepSession(data.session);
-      setReady(true);
-    } catch { setError('No se pudo iniciar sesión.'); }
-    finally { setBusy(false); }
-  };
   if (ready) return children;
-  if (checking) return <main className="page-container" role="status">Comprobando el acceso al panel…</main>;
-  return (
-    <main className="page-container">
-      <form onSubmit={submit}>
-        <h1>Radio Taxis Alberdi</h1>
-        <label>Correo <input name="email" type="email" autoComplete="username" required /></label>
-        <label>Contraseña <input name="clave" type="password" autoComplete="current-password" required /></label>
-        <label><input name="autorizarNavegador" type="checkbox" /> Autorizar este navegador durante 30 días</label>
-        <button type="submit" className="btn btn-primary" disabled={busy}>Ingresar</button>
-        {error && <p role="alert">{error}</p>}
-      </form>
-    </main>
-  );
+  return <main className="page-container" role="status">
+    {checking ? 'Comprobando el acceso al panel?' : 'Este navegador no est? autorizado para acceder al panel.'}
+  </main>;
 }
 export default function App() {
   return (

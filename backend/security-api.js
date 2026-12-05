@@ -91,6 +91,15 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, 
     res.json({ success: true, session, perfil: { id: identity.id, rol: identity.role } });
   }));
 
+  app.post('/api/seguridad/autorizar-navegador-operador', run(async (req, res) => {
+    if (!operatorOrigin || req.get('origin') !== operatorOrigin) return res.status(403).json({ success: false });
+    const enrollment = await sessions.enrollBrowser(req.body?.invitacion);
+    if (!enrollment) return res.status(401).json({ success: false });
+    await sessions.forgetBrowser(readBrowserToken(req));
+    res.cookie(browserCookie, enrollment.token, { ...cookieOptions, maxAge: trustedBrowserSeconds * 1000 });
+    res.status(204).end();
+  }));
+
   app.get('/api/seguridad/sesion', ...protectedRoute(roles, async (req, res) => {
     const { id, role, expiresAt } = req.identity;
     const query = role === 'pasajero'
