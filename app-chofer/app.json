@@ -18,7 +18,7 @@
     "android": {
       "softwareKeyboardLayoutMode": "resize",
       "package": "com.radiotaxisalberdi.chofer",
-      "versionCode": 2,
+      "versionCode": 3,
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
@@ -81,7 +81,7 @@
         "expo-notifications",
         {
           "sounds": [
-            "./assets/oferta-alberdi.wav"
+            "./assets/oferta_alberdi.wav"
           ]
         }
       ]

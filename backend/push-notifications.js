@@ -84,8 +84,8 @@ function createExpoPushProvider(accessToken) {
         body: JSON.stringify({
           to: token, title, body, priority: 'high',
           expiration: Math.floor(Date.parse(expiresAt) / 1000),
-          channelId: offer ? 'alberdi-ofertas-v1' : 'alberdi-viajes-v1',
-          sound: offer ? 'oferta-alberdi.wav' : 'default',
+          channelId: offer ? 'alberdi-ofertas-v2' : 'alberdi-viajes-v1',
+          sound: offer ? 'oferta_alberdi.wav' : 'default',
           data: offer ? { offerId, expiresAt } : {},
         }),
       });

@@ -5,8 +5,8 @@ import { API_URL } from './config';
 import { apiFetch, sessionToken } from './session';
 import appConfig from '../app.json';
 
-const channel = 'alberdi-ofertas-v1';
-const sound = 'oferta-alberdi.wav';
+const channel = 'alberdi-ofertas-v2';
+const sound = 'oferta_alberdi.wav';
 const offerAlerts = new Map();
 
 Notifications.setNotificationHandler({

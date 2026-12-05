@@ -67,8 +67,8 @@ async function main() {
       const payload = JSON.parse(options.body);
       assert.deepEqual(payload.data, driverOffer ? { offerId: tripId, expiresAt: validUntil.toISOString() } : {});
       assert.equal(payload.expiration, Math.floor(validUntil.getTime() / 1000));
-      assert.equal(payload.channelId, driverOffer ? 'alberdi-ofertas-v1' : 'alberdi-viajes-v1');
-      assert.equal(payload.sound, driverOffer ? 'oferta-alberdi.wav' : 'default');
+      assert.equal(payload.channelId, driverOffer ? 'alberdi-ofertas-v2' : 'alberdi-viajes-v1');
+      assert.equal(payload.sound, driverOffer ? 'oferta_alberdi.wav' : 'default');
       assert.equal(payload.priority, 'high');
       return { ok: true, json: async () => ({ data: code === 'ok'
         ? { status: 'ok' } : { status: 'error', details: { error: code } } }) };
