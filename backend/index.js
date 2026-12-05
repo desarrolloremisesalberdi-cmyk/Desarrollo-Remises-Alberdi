@@ -1489,11 +1489,13 @@ app.get('/api/viajes/activo', async (req, res) => {
 app.get('/api/viajes/pasajero/:id', async (req, res) => {
   try {
     const result = await db.query(
-      `SELECT v.*, c.nombre as chofer_nombre, c.apellido as chofer_apellido, c.vehiculo_modelo, c.vehiculo_patente 
+      `SELECT v.id, v.estado, v.hora_fin, v.created_at AS fecha, v.monto_calculado,
+              v.metodo_pago, v.origen_direccion, to_jsonb(v)->>'destino_direccion' AS destino_direccion,
+              c.nombre AS chofer_nombre, c.apellido AS chofer_apellido, c.vehiculo_modelo, c.vehiculo_patente
        FROM viajes v
        LEFT JOIN choferes c ON v.chofer_id = c.id
-       WHERE v.usuario_id = $1 AND v.estado = 'finalizado'
-       ORDER BY v.hora_fin DESC LIMIT 50`,
+       WHERE v.usuario_id = $1 AND v.estado IN ('finalizado','cancelado')
+       ORDER BY coalesce(v.hora_fin, v.created_at) DESC, v.id DESC`,
       [req.params.id]
     );
     res.json({ success: true, viajes: result.rows });
@@ -1550,6 +1552,7 @@ app.get('/api/finanzas/admin', async (req, res) => {
       ),
       detalle AS (
       SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km,
+             v.origen_direccion, to_jsonb(v)->>'destino_direccion' AS destino_direccion,
              v.metodo_pago, (v.comprobante_url IS NOT NULL) AS tiene_comprobante, v.comprobante_estado, v.created_at as fecha,
              c.nombre as chofer_nombre, c.apellido as chofer_apellido, c.numero_movil,
              u.nombre as pasajero_nombre, u.apellido as pasajero_apellido
@@ -1584,14 +1587,15 @@ app.get('/api/finanzas/chofer/:id', async (req, res) => {
   const choferId = req.params.id;
   try {
     const result = await db.query(`
-      SELECT v.id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km, 
+      SELECT v.id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km,
+             v.origen_direccion, to_jsonb(v)->>'destino_direccion' AS destino_direccion,
              v.metodo_pago, v.created_at as fecha,
              u.nombre as pasajero_nombre, u.apellido as pasajero_apellido
       FROM viajes v
       LEFT JOIN usuarios u ON v.usuario_id = u.id
-      WHERE v.chofer_id = $1 AND v.estado = 'finalizado'
-      ORDER BY v.created_at DESC
-    `, [choferId]);
+      WHERE v.chofer_id = $1 AND (v.estado = 'finalizado' OR ($2 AND v.estado = 'cancelado'))
+      ORDER BY coalesce(v.hora_fin, v.created_at) DESC, v.id DESC
+    `, [choferId, req.query.historial === '1']);
     res.json({ success: true, viajes: result.rows });
   } catch (error) {
     logBackendError('Error al obtener viajes del chofer:', error);

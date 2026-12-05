@@ -85,6 +85,38 @@ boot().then(async port=>{
  }
  const owner=await passenger('titular'), other=await passenger('ajeno');
  const operator=await staff('operador'), administrator=await staff('administrador');
+ if (process.argv.includes('--historial')) {
+  const dni='94'+crypto.randomInt(100000,999999);
+  const {chofer}=await call('/api/choferes/register',200,operator,{
+   nombre:'Chofer',apellido:'Historial',dni,clave:secret,numero_movil:Number(dni.slice(2))
+  });
+  const {session}=await call('/api/choferes/login',200,null,{dni,clave:secret});
+  const {rows}=await admin.query(`
+    INSERT INTO viajes(usuario_id,chofer_id,estado,origen_direccion,destino_direccion,monto_calculado,created_at)
+    VALUES ($1,$2,'finalizado','Origen','Destino',100,'2002-01-03T03:00:00Z'),
+           ($1,$2,'cancelado','Origen','Destino',NULL,'2002-01-04T03:00:00Z')
+    RETURNING id`,[owner.id,chofer.id]);
+  try {
+   const passengerUrl='/api/viajes/pasajero/'+owner.id;
+   const driverUrl='/api/finanzas/chofer/'+chofer.id;
+   const states=report=>report.viajes.map(trip=>trip.estado);
+   const passengerHistory=await call(passengerUrl,200,owner.token);
+   assert.deepEqual(states(passengerHistory),['cancelado','finalizado']);
+   assert.equal(passengerHistory.viajes[0].monto_calculado,null);
+   assert.equal(passengerHistory.viajes[0].destino_direccion,'Destino');
+   await call(passengerUrl,404,other.token);
+   assert.deepEqual(states(await call(driverUrl,200,session.token)),['finalizado']);
+   assert.deepEqual(states(await call(driverUrl+'?historial=1',200,session.token)),['cancelado','finalizado']);
+   const office=await call('/api/finanzas/admin?chofer='+chofer.id,200,operator);
+   assert.deepEqual(states(office),['cancelado','finalizado']);
+   assert.equal(Number(office.totales.recaudacion),100);
+  } finally {
+   await admin.query('DELETE FROM viajes WHERE id=ANY($1)',[rows.map(row=>row.id)]);
+  }
+  await stop();
+  console.log('OK historial: tres perfiles, cancelaciones sin cobro y liquidacion intacta');
+  process.exit(0);
+ }
  if (process.argv.includes('--push-expo')) {
   const {createPushDeviceStore}=require('../../backend/push-device-store');
   const store=createPushDeviceStore(db,crypto.randomBytes(32).toString('hex'));

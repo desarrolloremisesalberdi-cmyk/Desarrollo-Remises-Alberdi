@@ -43,6 +43,7 @@ export default function MapScreen({ route, navigation }) {
   const [modalHistorial, setModalHistorial] = useState(false);
   const [historialViajes, setHistorialViajes] = useState([]);
   const [loadingHistorial, setLoadingHistorial] = useState(false);
+  const [errorHistorial, setErrorHistorial] = useState(false);
 
   // Selección de chofer
   const [modalSeleccionChofer, setModalSeleccionChofer] = useState(false);
@@ -252,14 +253,14 @@ export default function MapScreen({ route, navigation }) {
 
   const fetchHistorial = async () => {
     if (!user.id) return;
+    setErrorHistorial(false);
     setLoadingHistorial(true);
     setModalHistorial(true);
     try {
       const response = await apiFetch(`${API_URL}/api/viajes/pasajero/${user.id}`);
       const data = await response.json();
-      if (data.success) {
-        setHistorialViajes(data.viajes);
-      }
+      if (!response.ok || !data.success) throw new Error();
+      setHistorialViajes(data.viajes);
     } catch (err) {
       console.log(err);
     } finally {
@@ -1515,17 +1516,19 @@ export default function MapScreen({ route, navigation }) {
               <ActivityIndicator size="large" color={theme.accent} />
             ) : (
               <ScrollView style={{ maxHeight: 400 }}>
-                {historialViajes.length === 0 ? (
+                {errorHistorial ? <Text style={{ color: "#fecaca" }}>No se pudo cargar el historial.</Text> : historialViajes.length === 0 ? (
                   <Text style={{ color: '#94a3b8', textAlign: 'center', marginTop: 20 }}>No tienes viajes registrados aún.</Text>
                 ) : (
                   historialViajes.map(viaje => (
                     <View key={viaje.id} style={{ padding: 15, borderBottomWidth: 1, borderBottomColor: theme.border, marginBottom: 10 }}>
                       <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>{new Date(viaje.fecha || viaje.hora_fin).toLocaleString()}</Text>
+                      <Text style={{ color: "#cbd5e1" }}>{viaje.estado === "cancelado" ? "Cancelado" : "Finalizado"}</Text>
+                      <Text style={{ color: "#cbd5e1" }}>{[viaje.origen_direccion, viaje.destino_direccion].filter(Boolean).join(" → ")}</Text>
                       <Text style={{ color: '#f8fafc', marginTop: 5 }}>Chofer: {viaje.chofer_nombre} {viaje.chofer_apellido}</Text>
                       <Text style={{ color: '#cbd5e1' }}>Vehículo: {viaje.vehiculo_modelo} - {viaje.vehiculo_patente}</Text>
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
                         <Text style={{ color: '#cbd5e1' }}>Monto:</Text>
-                        <Text style={{ color: '#10b981', fontWeight: 'bold' }}>${viaje.monto_calculado}</Text>
+                        <Text style={{ color: '#10b981', fontWeight: 'bold' }}>{viaje.estado === "finalizado" && viaje.monto_calculado != null ? "$" + viaje.monto_calculado : "—"}</Text>
                       </View>
                     </View>
                   ))

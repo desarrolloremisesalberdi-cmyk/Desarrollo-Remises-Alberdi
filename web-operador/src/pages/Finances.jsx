@@ -477,7 +477,12 @@ export default function Finances() {
                       ? `Móvil #${trip.numero_movil} - ${trip.chofer_nombre || ''} ${trip.chofer_apellido || ''}`.trim() 
                       : (trip.chofer_nombre ? `${trip.chofer_nombre} ${trip.chofer_apellido || ''}`.trim() : 'Sin asignar')}
                   </td>
-                  <td>{trip.pasajero_nombre || 'Pasajero'} {trip.pasajero_apellido || ''}</td>
+                  <td>
+                    {trip.pasajero_nombre || 'Sin pasajero registrado'} {trip.pasajero_apellido || ''}
+                    {(trip.origen_direccion || trip.destino_direccion) && (
+                      <div>{[trip.origen_direccion, trip.destino_direccion].filter(Boolean).join(' → ')}</div>
+                    )}
+                  </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span className={`pay-badge ${(trip.metodo_pago === 'mercadopago' || trip.metodo_pago === 'transferencia') ? 'pay-mp' : 'pay-cash'}`}>
@@ -521,7 +526,9 @@ export default function Finances() {
                     </span>
                   </td>
                   <td className="text-right">
-                    <strong>${Number(trip.monto_calculado || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                    <strong>{trip.estado === 'finalizado' && trip.monto_calculado != null
+                      ? '$' + Number(trip.monto_calculado).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                      : '—'}</strong>
                   </td>
                 </tr>
               ))

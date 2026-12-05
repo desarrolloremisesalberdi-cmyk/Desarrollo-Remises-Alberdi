@@ -14,7 +14,7 @@ export default function ResumenScreen({ route, navigation }) {
 
   useEffect(() => {
     if (chofer.id) {
-      apiFetch(`${API_URL}/api/finanzas/chofer/${chofer.id}`)
+      apiFetch(`${API_URL}/api/finanzas/chofer/${chofer.id}?historial=1`)
         .then(res => res.json())
         .then(data => {
           if (data.success) {
@@ -31,8 +31,9 @@ export default function ResumenScreen({ route, navigation }) {
     }
   }, [chofer.id]);
 
-  const totalRecaudado = viajes.reduce((acc, v) => acc + Number(v.monto_calculado || 0), 0);
-  const totalComision = viajes.reduce((acc, v) => acc + Number(v.comision_admin || 0), 0);
+  const completados = viajes.filter(viaje => viaje.estado === "finalizado");
+  const totalRecaudado = completados.reduce((acc, v) => acc + Number(v.monto_calculado || 0), 0);
+  const totalComision = completados.reduce((acc, v) => acc + Number(v.comision_admin || 0), 0);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
@@ -73,7 +74,7 @@ export default function ResumenScreen({ route, navigation }) {
             <Text style={[styles.summaryTitle, { color: theme.text }]}>Resumen del Chofer</Text>
             <View style={styles.row}>
               <Text style={{ color: '#94a3b8', fontSize: 15 }}>Viajes Completados:</Text>
-              <Text style={{ color: '#f8fafc', fontSize: 16, fontWeight: 'bold' }}>{viajes.length}</Text>
+              <Text style={{ color: '#f8fafc', fontSize: 16, fontWeight: 'bold' }}>{completados.length}</Text>
             </View>
             <View style={styles.row}>
               <Text style={{ color: '#94a3b8', fontSize: 15 }}>Recaudación Total:</Text>
@@ -104,6 +105,7 @@ export default function ResumenScreen({ route, navigation }) {
               }]}>
                 <View style={styles.row}>
                   <Text style={{ color: '#38bdf8', fontWeight: 'bold' }}>#{String(viaje.id)}</Text>
+                  <Text style={{ color: "#cbd5e1" }}>{viaje.estado === "cancelado" ? "Cancelado" : "Finalizado"}</Text>
                   <Text style={{ color: '#64748b', fontSize: 12 }}>
                     {viaje.fecha ? new Date(viaje.fecha).toLocaleString() : (viaje.created_at ? new Date(viaje.created_at).toLocaleString() : 'Reciente')}
                   </Text>
@@ -118,7 +120,7 @@ export default function ResumenScreen({ route, navigation }) {
                 </View>
                 <View style={[styles.row, { marginTop: 10 }]}>
                   <Text style={{ color: '#f8fafc', fontWeight: 'bold' }}>Cobrado:</Text>
-                  <Text style={{ color: '#10b981', fontWeight: 'bold', fontSize: 16 }}>${Number(viaje.monto_calculado || 0).toFixed(2)}</Text>
+                  <Text style={{ color: '#10b981', fontWeight: 'bold', fontSize: 16 }}>{viaje.estado === "finalizado" && viaje.monto_calculado != null ? "$" + Number(viaje.monto_calculado).toFixed(2) : "—"}</Text>
                 </View>
               </View>
             ))
