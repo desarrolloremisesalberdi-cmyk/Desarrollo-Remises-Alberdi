@@ -61,13 +61,14 @@ async function main() {
   const realFetch = globalThis.fetch;
   try {
     let code = 'ok';
+    let driverOffer = true;
     globalThis.fetch = async (url, options) => {
       assert.equal(url, 'https://exp.host/--/api/v2/push/send');
       const payload = JSON.parse(options.body);
-      assert.deepEqual(payload.data, { offerId: tripId, expiresAt: validUntil.toISOString() });
+      assert.deepEqual(payload.data, driverOffer ? { offerId: tripId, expiresAt: validUntil.toISOString() } : {});
       assert.equal(payload.expiration, Math.floor(validUntil.getTime() / 1000));
-      assert.equal(payload.channelId, 'alberdi-ofertas-v1');
-      assert.equal(payload.sound, 'oferta-alberdi.wav');
+      assert.equal(payload.channelId, driverOffer ? 'alberdi-ofertas-v1' : 'alberdi-viajes-v1');
+      assert.equal(payload.sound, driverOffer ? 'oferta-alberdi.wav' : 'default');
       assert.equal(payload.priority, 'high');
       return { ok: true, json: async () => ({ data: code === 'ok'
         ? { status: 'ok' } : { status: 'error', details: { error: code } } }) };
@@ -76,6 +77,11 @@ async function main() {
     await expo.send('ExpoPushToken[solo-test]', offer);
     code = 'DeviceNotRegistered';
     assert.deepEqual(await expo.send('ExpoPushToken[solo-test]', offer), { invalidDevice: true });
+    code = 'ok';
+    driverOffer = false;
+    for (const event of ['ride_accepted', 'driver_arrived']) {
+      await expo.send('ExpoPushToken[solo-test]', { ...offer, event });
+    }
   } finally {
     globalThis.fetch = realFetch;
   }

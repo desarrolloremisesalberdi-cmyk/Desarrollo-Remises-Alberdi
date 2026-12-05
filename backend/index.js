@@ -195,7 +195,7 @@ function emitOperational(event, data) {
 function deliverOperational(event, data) {
   simulatedPush && simulatedPush.notify(event, data.viaje_id || data.id)
     .catch(error => logBackendError('Error en notificación simulada:', error));
-  if (expoPush && (event === 'new_ride_request' || event === 'driver_arrived')) {
+  if (expoPush && ['new_ride_request', 'ride_accepted', 'driver_arrived'].includes(event)) {
     expoPush.notify(event, data.viaje_id || data.id)
       .catch(error => logBackendError('Error en notificación remota:', error));
   }
