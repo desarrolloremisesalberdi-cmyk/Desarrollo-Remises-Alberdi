@@ -34,6 +34,13 @@ function createTrackingLinks(db, findRoute) {
     const stale = !row.gps_actualizado_en || Date.now() - Date.parse(row.gps_actualizado_en) > 60_000;
     const targetLat = row.estado === 'en_camino' ? origen_lat : row.destino_lat;
     const targetLng = row.estado === 'en_camino' ? origen_lng : row.destino_lng;
+    if (row.estado === 'en_camino' &&
+        [origen_lat, origen_lng].every(value => value != null && Number.isFinite(Number(value)))) {
+      view.encuentro = {
+        lat: Math.round(Number(origen_lat) * 1000) / 1000,
+        lng: Math.round(Number(origen_lng) * 1000) / 1000,
+      };
+    }
     if (!stale && findRoute && [row.vehiculo_lat, row.vehiculo_lng, targetLat, targetLng].every(value => value != null && Number.isFinite(Number(value)))) {
       const route = await findRoute(
         { lat: Math.round(Number(row.vehiculo_lat) * 1000) / 1000, lng: Math.round(Number(row.vehiculo_lng) * 1000) / 1000 },

@@ -110,6 +110,12 @@ boot().then(async port=>{
    const office=await call('/api/finanzas/admin?chofer='+chofer.id,200,operator);
    assert.deepEqual(states(office),['cancelado','finalizado']);
    assert.equal(Number(office.totales.recaudacion),100);
+   const matching=await call('/api/finanzas/admin?chofer='+chofer.id+'&pasajero=FICTICIO%20titular',200,operator);
+   assert.deepEqual(states(matching),['cancelado','finalizado']);
+   assert.equal(Number(matching.totales.recaudacion),100);
+   const unmatched=await call('/api/finanzas/admin?chofer='+chofer.id+'&pasajero=ajeno',200,operator);
+   assert.equal(unmatched.registros,0);
+   await call('/api/finanzas/admin?pasajero=a&pasajero=b',400,operator);
   } finally {
    await admin.query('DELETE FROM viajes WHERE id=ANY($1)',[rows.map(row=>row.id)]);
   }

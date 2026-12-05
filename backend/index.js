@@ -1533,14 +1533,15 @@ app.get('/api/choferes', async (req, res) => {
 
 // Endpoint de Finanzas / Historial de Viajes para Admin
 app.get('/api/finanzas/admin', async (req, res) => {
-  const { desde, hasta, chofer, pagina = '1' } = req.query;
+  const { desde, hasta, chofer, pasajero, pagina = '1' } = req.query;
   const page = Number(pagina);
   const pageSize = 50;
   const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
   if (typeof pagina !== 'string' || !/^\d+$/.test(pagina) || !Number.isSafeInteger(page * pageSize) || page < 1 ||
       ((desde !== undefined || hasta !== undefined) && (!validDate(desde) || !validDate(hasta) || desde >= hasta)) ||
-      (chofer !== undefined && chofer !== 'sin_asignar' && (typeof chofer !== 'string' || !validEntityId(chofer)))) {
+      (chofer !== undefined && chofer !== 'sin_asignar' && (typeof chofer !== 'string' || !validEntityId(chofer))) ||
+      (pasajero !== undefined && (typeof pasajero !== 'string' || pasajero.length > 120))) {
     return res.status(400).json({ success: false, error: 'Filtros de finanzas inválidos' });
   }
   try {
@@ -1549,6 +1550,10 @@ app.get('/api/finanzas/admin', async (req, res) => {
         SELECT * FROM viajes
         WHERE ($1::timestamptz IS NULL OR created_at >= $1 AND created_at < $2::timestamptz)
           AND ($3::text IS NULL OR ($3 = 'sin_asignar' AND chofer_id IS NULL) OR chofer_id::text = $3)
+          AND ($6::text IS NULL OR EXISTS (
+            SELECT FROM usuarios u WHERE u.id = viajes.usuario_id
+              AND strpos(lower(concat_ws(' ', u.nombre, u.apellido)), lower($6)) > 0
+          ))
       ),
       detalle AS (
       SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km,
@@ -1572,7 +1577,7 @@ app.get('/api/finanzas/admin', async (req, res) => {
              coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'
                AND coalesce(metodo_pago, '') NOT IN ('mercadopago', 'transferencia')), 0) AS efectivo
       FROM filtrados
-    `, [desde ?? null, hasta ?? null, chofer ?? null, pageSize, (page - 1) * pageSize]);
+    `, [desde ?? null, hasta ?? null, chofer ?? null, pageSize, (page - 1) * pageSize, pasajero?.trim() || null]);
     const { viajes, registros, finalizados, recaudacion, comision, digital, efectivo } = result.rows[0];
     res.json({ success: true, viajes, registros: Number(registros), pagina: page, porPagina: pageSize,
       totales: { finalizados: Number(finalizados), recaudacion, comision, digital, efectivo } });

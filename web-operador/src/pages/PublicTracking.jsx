@@ -63,16 +63,22 @@ const destIcon = new L.DivIcon({
   iconAnchor: [18, 18]
 });
 
-// Componente para recentrar el mapa cuando se mueve el chofer
-function MapAutoCenter({ center, follow, onMove }) {
+function MapAutoCenter({ center, taxi, approaching, follow, onMove }) {
   const map = useMap();
   useMapEvents({ dragstart: onMove });
   const [lat, lng] = center || [];
+  const [taxiLat, taxiLng] = approaching ? taxi || [] : [];
   useEffect(() => {
-    if (follow && Number.isFinite(lat) && Number.isFinite(lng)) {
-      map.panTo([lat, lng], { animate: true, duration: 1 });
+    if (!follow || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    let zoom = 15;
+    if (Number.isFinite(taxiLat) && Number.isFinite(taxiLng)) {
+      const latSpan = Math.abs(taxiLat - lat);
+      const lngSpan = Math.abs(taxiLng - lng);
+      const bounds = L.latLngBounds([lat - latSpan, lng - lngSpan], [lat + latSpan, lng + lngSpan]);
+      zoom = Math.min(zoom, map.getBoundsZoom(bounds, false, L.point(64, 128)));
     }
-  }, [lat, lng, follow, map]);
+    map.setView([lat, lng], zoom, { animate: true, duration: 1 });
+  }, [lat, lng, taxiLat, taxiLng, follow, map]);
   return null;
 }
 
@@ -97,6 +103,7 @@ export default function PublicTracking() {
     setChoferLoc(null);
     setError(null);
     setLoading(Boolean(token));
+    setFollow(true);
     if (!token) {
       setError('Este enlace de seguimiento ya no es válido.');
       return;
@@ -108,12 +115,13 @@ export default function PublicTracking() {
           headers: { Authorization: 'Bearer ' + token },
           cache: 'no-store', signal: controller.signal,
         });
-        if (!response.ok) {
+        if ([401, 403, 404, 410].includes(response.status)) {
           setViaje(null);
           setChoferLoc(null);
           setError('El seguimiento ya no está disponible.');
           return;
         }
+        if (!response.ok) throw new Error('Seguimiento temporalmente no disponible');
         const { viaje: active } = await response.json();
         if (controller.signal.aborted) return;
         setViaje(active);
@@ -139,8 +147,10 @@ export default function PublicTracking() {
     };
   }, [token]);
 
-  const defaultCenter = choferLoc || 
-    (viaje?.origen_lat ? [viaje.origen_lat, viaje.origen_lng] : [-33.044167, -61.168056]);
+  const approaching = estadoViaje === 'en_camino';
+  const meeting = viaje?.encuentro ? [viaje.encuentro.lat, viaje.encuentro.lng] : null;
+  const trackingCenter = approaching && meeting ? meeting : choferLoc;
+  const defaultCenter = trackingCenter || [-33.044167, -61.168056];
 
   const getStatusBadge = () => {
     switch (estadoViaje) {
@@ -251,7 +261,8 @@ export default function PublicTracking() {
           style={{ width: '100%', height: '100%' }}
           zoomControl={false}
         >
-          <MapAutoCenter center={choferLoc} follow={follow} onMove={() => setFollow(false)} />
+          <MapAutoCenter center={trackingCenter} taxi={choferLoc} approaching={approaching}
+            follow={follow} onMove={() => setFollow(false)} />
           {viaje.ruta?.coordinates?.length > 1 && (
             <Polyline positions={viaje.ruta.coordinates.map(({ lat, lng }) => [lat, lng])} pathOptions={{ color: '#38bdf8', weight: 5 }} />
           )}
@@ -274,11 +285,11 @@ export default function PublicTracking() {
             </>
           )}
 
-          {viaje?.origen_lat && viaje?.origen_lng && (
-            <Marker position={[viaje.origen_lat, viaje.origen_lng]} icon={originIcon}>
+          {approaching && meeting && (
+            <Marker position={meeting} icon={originIcon}>
               <Popup>
                 <div style={{ color: '#000' }}>
-                  <strong>Punto de Partida</strong>
+                  <strong>Punto de encuentro aproximado</strong>
                   <br />
                   {origenParam || 'Origen del viaje'}
                 </div>
@@ -298,9 +309,11 @@ export default function PublicTracking() {
             </Marker>
           )}
         </MapContainer>
-        {!follow && choferLoc && (
+        {!follow && trackingCenter && (
           <button type="button" onClick={() => setFollow(true)}
-            style={{ position: 'absolute', top: 14, right: 14, zIndex: 500 }}>Volver al taxi</button>
+            style={{ position: 'absolute', top: 14, right: 14, zIndex: 500 }}>
+            {approaching && meeting ? 'Volver al punto de encuentro' : 'Volver al taxi'}
+          </button>
         )}
 
         {/* Tarjeta Flotante Inferior de Información y Seguridad */}

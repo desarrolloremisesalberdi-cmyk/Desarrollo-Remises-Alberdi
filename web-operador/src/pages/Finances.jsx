@@ -27,6 +27,7 @@ export default function Finances() {
 
   // Filtro por Chofer
   const [selectedDriver, setSelectedDriver] = useState('todos');
+  const [passengerFilter, setPassengerFilter] = useState('');
 
   // Datos
   const [result, setResult] = useState(null);
@@ -158,6 +159,7 @@ export default function Finances() {
 
   const filters = new URLSearchParams();
   if (selectedDriver !== 'todos') filters.set('chofer', selectedDriver);
+  if (passengerFilter) filters.set('pasajero', passengerFilter);
   if (rangeInfo.start && rangeInfo.end) {
     filters.set('desde', rangeInfo.start.toISOString());
     filters.set('hasta', new Date(rangeInfo.end.getTime() + 1).toISOString());
@@ -273,6 +275,16 @@ export default function Finances() {
               <option value="sin_asignar">Sin Asignar</option>
             </select>
           </div>
+          <form className="driver-selector-box" onSubmit={event => {
+            event.preventDefault();
+            const name = new FormData(event.currentTarget).get('pasajero');
+            setPassengerFilter(name.trim().replace(/\s+/g, ' '));
+          }}>
+            <label>Pasajero <input className="driver-select" name="pasajero" type="search"
+              placeholder="Nombre o apellido" maxLength={120} /></label>
+            <button className="btn" type="submit">Filtrar</button>
+            {passengerFilter && <button className="btn" type="reset" onClick={() => setPassengerFilter('')}>Limpiar</button>}
+          </form>
         </div>
 
         {/* Fila 2: Explicación Didáctica del Rango y Sub-controles de Navegación */}
