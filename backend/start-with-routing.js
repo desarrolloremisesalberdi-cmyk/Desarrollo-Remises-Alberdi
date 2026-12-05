@@ -8,16 +8,18 @@ async function verifyProductionDatabase() {
   if (mode !== 'production') return;
   const { createDatabase } = require('./config/db');
   const pool = createDatabase(env, mode);
+  let result;
   try {
-    const { rows: [result] } = await pool.query(
+    ({ rows: [result] } = await pool.query(
       "SELECT EXISTS(SELECT FROM public.operadores WHERE rol = 'administrador' AND activo) AS ready"
-    );
-    if (!result.ready) throw new Error('No hay administrador habilitado');
-  } catch {
-    throw new Error('PostgreSQL o el acceso inicial del administrador no están listos');
+    ));
+  } catch (error) {
+    const code = /^[A-Z0-9_]{3,48}$/.test(error.code || '') ? error.code : 'SIN_CODIGO';
+    throw new Error(`No se pudo comprobar PostgreSQL (${code})`);
   } finally {
     await pool.end();
   }
+  if (!result?.ready) throw new Error('No hay administrador habilitado');
 }
 
 async function start() {
