@@ -12,7 +12,7 @@ import { obtenerRutaGuiada, calcularEstadoNavegacionEnVivo, formatearDistancia, 
 const socket = attachSessionSocket(io(API_URL, { autoConnect: false, auth: callback => callback({ token: sessionToken() }) }));
 
 export default function MainScreen({ route, navigation }) {
-  const [panelReducido, setPanelReducido] = useState(false);
+  const [panelOculto, setPanelOculto] = useState(false);
   // Estado automático: el chofer inicia siempre como LIBRE (isOnline = true) y pasa a OCUPADO solo con un viaje activo
   const [isOnline, setIsOnline] = useState(true); 
   const [viajeTelefonicoActivo, setViajeTelefonicoActivo] = useState(false);
@@ -1164,7 +1164,18 @@ export default function MainScreen({ route, navigation }) {
         </View>
       )}
 
-      <View style={[styles.bottomCard, { backgroundColor: theme.cardBg, paddingBottom: 40 }]}>
+      {panelOculto && (
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: false }}
+          onPress={() => setPanelOculto(false)}
+          style={[styles.openPanel, { backgroundColor: theme.cardBg, bottom: 12 }]}>
+          <Text style={styles.panelButtonText}>Expandir panel</Text>
+        </TouchableOpacity>
+      )}
+      <View style={[styles.bottomCard, { backgroundColor: theme.cardBg, display: panelOculto ? 'none' : 'flex', paddingBottom: 16 }]}>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: true }}
+          onPress={() => setPanelOculto(true)} style={styles.closePanel}>
+          <Text style={styles.panelButtonText}>Ocultar panel</Text>
+        </TouchableOpacity>
         <AdvertisementBanner visible={!activeTrip && !incomingRide && !viajeTelefonicoActivo && !isOnline} />
         {activeTrip?.comprobante_estado === 'enviado' && receipt?.id === activeTrip.id && (
           <View style={{ padding: 12, gap: 8 }}>
@@ -1180,11 +1191,8 @@ export default function MainScreen({ route, navigation }) {
           </View>
         )}
         {activeTrip && receiptError && <Text accessibilityRole="alert" style={{ color: '#fca5a5' }}>{receiptError}</Text>}
-        {/* Barra superior estilo bottom-sheet */}
-        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: !panelReducido }}
-          onPress={() => setPanelReducido(value => !value)} style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 8 }}>
-          <Text style={{ color: '#f8fafc', fontWeight: '700' }}>{panelReducido ? 'Expandir panel' : 'Reducir panel'}</Text>
-        </TouchableOpacity>
+
+
         {tripQuote?.estimacion && (
           <Text style={{ color: '#f8fafc', marginBottom: 6 }}>
             {tripQuote.ruta.simulated ? 'Ruta simulada · ' : ''}{(tripQuote.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(tripQuote.ruta.durationSeconds / 60)} min ·  ${tripQuote.estimacion.amount.toLocaleString('es-AR')} ARS estimados
@@ -1195,13 +1203,13 @@ export default function MainScreen({ route, navigation }) {
         )}
         {activeTrip && (
           <View style={{ marginBottom: 8 }}>
-            {!panelReducido && activeTrip.origen_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Origen: {activeTrip.origen_direccion}</Text>}
+            {activeTrip.origen_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Origen: {activeTrip.origen_direccion}</Text>}
             {activeTrip.destino_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Destino: {activeTrip.destino_direccion}</Text>}
           </View>
         )}
 
         {/* Tarjeta Ejecutiva de Resumen del Turno */}
-        {!panelReducido && (<View style={{
+        <View style={{
           backgroundColor: 'rgba(255, 255, 255, 0.03)',
           borderWidth: 1,
           borderColor: 'rgba(255, 255, 255, 0.08)',
@@ -1237,7 +1245,7 @@ export default function MainScreen({ route, navigation }) {
               {(activeTrip || viajeTelefonicoActivo) ? '● Ocupado (En Viaje)' : '● Libre (Automático)'}
             </Text>
           </View>
-        </View>)}
+        </View>
         
         {viajeTelefonicoActivo ? (
           <View style={{ width: '100%', alignItems: 'center' }}>
@@ -1447,6 +1455,7 @@ const styles = StyleSheet.create({
   },
   mapPlaceholder: {
     flex: 1,
+    minHeight: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1473,9 +1482,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     letterSpacing: 0.4,
   },
+  openPanel: {
+    position: 'absolute',
+    right: 12,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    justifyContent: 'center',
+    zIndex: 26,
+    elevation: 16,
+  },
+  closePanel: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 18,
+  },
+  panelButtonText: {
+    color: '#f8fafc',
+    fontWeight: '700',
+  },
   bottomCard: {
     flexShrink: 0,
-    maxHeight: '72%',
+    maxHeight: '65%',
     overflow: 'auto',
     width: '100%',
     paddingHorizontal: 20,

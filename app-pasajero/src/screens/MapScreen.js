@@ -48,12 +48,13 @@ const esFueraDeCasilda = (coords, direccionTexto = '') => {
 };
 
 export default function MapScreen({ route, navigation }) {
-  const [panelReducido, setPanelReducido] = useState(false);
+  const [panelOculto, setPanelOculto] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
   const [followMap, setFollowMap] = useState(true);
   const followMapRef = useRef(true);
   function setMapFollowing(value) { followMapRef.current = value; setFollowMap(value); }
   const insets = useSafeAreaInsets();
+  const panelBottomPadding = panelOculto ? insets.bottom + 56 : panelHeight;
   const mapRef = useRef(null);
   const isDarkMode = true; // Siempre oscuro
   const theme = isDarkMode ? darkTheme : lightTheme;
@@ -190,7 +191,7 @@ export default function MapScreen({ route, navigation }) {
         edgePadding: { top: 80, right: 35, bottom: 25, left: 35 }, animated: true,
       });
     }
-  }, [routeCoordinates, panelHeight, followMap, driving, position?.lat, position?.lng]);
+  }, [routeCoordinates, panelBottomPadding, followMap, driving, position?.lat, position?.lng]);
 
   const placesRequest = { url: MAPS_LOOKUP_URL, useOnPlatform: 'all', headers: sessionHeaders() };
 
@@ -1002,11 +1003,13 @@ export default function MapScreen({ route, navigation }) {
     });
   }, [navigation, user.id]);
 
+  const PanelContent = estadoViaje ? ScrollView : View;
+
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Mapa Nativo (Google Maps) */}
       <MapView
-        mapPadding={{ top: 0, left: 0, right: 0, bottom: panelHeight }}
+        mapPadding={{ top: 0, left: 0, right: 0, bottom: panelBottomPadding }}
         ref={mapRef}
         provider={PROVIDER_GOOGLE}
         style={styles.map}
@@ -1044,54 +1047,23 @@ export default function MapScreen({ route, navigation }) {
           <Text style={{ color: '#f8fafc' }}>Abrir mapa</Text>
         </TouchableOpacity>
 
-      {estadoViaje && (
-        <View style={[styles.statusCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-          {choferAsignado && choferAsignado.foto_url && (
-            <Image 
-              source={{ uri: choferAsignado.foto_url }} 
-              style={{ width: 60, height: 60, borderRadius: 30, alignSelf: 'center', marginBottom: 10, borderWidth: 2, borderColor: theme.accent }}
-            />
-          )}
-          <Text style={[styles.statusText, { color: '#ffffff', lineHeight: 22 }]}>{estadoViaje}</Text>
-          {mensajeEspera && (
-            <Text style={{ marginTop: 10, color: '#f59e0b', fontWeight: 'bold', textAlign: 'center' }}>
-              ⏳ {mensajeEspera}
-            </Text>
-          )}
-          {choferAsignado && !estadoViaje.includes('finalizado') && (
-            <TouchableOpacity
-              style={{
-                marginTop: 14,
-                backgroundColor: '#25D366',
-                paddingVertical: 11,
-                paddingHorizontal: 16,
-                borderRadius: 12,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                shadowColor: '#25D366',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.35,
-                shadowRadius: 8,
-                elevation: 4
-              }}
-              onPress={compartirViajeWhatsApp}
-            >
-              <Text style={{ fontSize: 18 }}>🛡️</Text>
-              <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 14 }}>
-                Compartir mi viaje por WhatsApp
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
+
+
+      {panelOculto && (
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: false }}
+          onPress={() => setPanelOculto(false)}
+          style={[styles.openPanel, { backgroundColor: theme.cardBg, bottom: insets.bottom + 8 }]}>
+          <Text style={styles.panelButtonText}>Expandir panel</Text>
+        </TouchableOpacity>
       )}
-      
-      <View onLayout={event => setPanelHeight(event.nativeEvent.layout.height)} 
+      <View onLayout={event => {
+        if (!panelOculto) setPanelHeight(event.nativeEvent.layout.height);
+      }}
         style={[
-          styles.bottomCard, 
-          { 
-            backgroundColor: theme.cardBg, 
+          styles.bottomCard,
+          {
+            backgroundColor: theme.cardBg,
+            display: panelOculto ? 'none' : 'flex',
             ...(isKeyboardVisible ? {
               top: insets.top + 45,
               bottom: keyboardHeight,
@@ -1101,486 +1073,510 @@ export default function MapScreen({ route, navigation }) {
               borderColor: 'rgba(16, 185, 129, 0.45)',
             } : {
               bottom: 0,
-              paddingBottom: Math.max(insets.bottom + 20, 48),
+              maxHeight: estadoViaje ? '65%' : undefined,
+              paddingBottom: insets.bottom + 12,
             })
           }
         ]}
       >
-        <AdvertisementBanner visible={!estadoViaje} />
-        {/* Barra superior con botón para cerrar el teclado cuando se escribe */}
-        <View style={{ 
-          flexDirection: 'row', 
-          alignItems: 'center', 
-          justifyContent: isKeyboardVisible ? 'space-between' : 'center',
-          marginBottom: isKeyboardVisible ? 10 : 14 
-        }}>
-          {isKeyboardVisible ? (
-            <Text style={{ color: '#38bdf8', fontSize: 13, fontWeight: '800', letterSpacing: 0.3 }}>
-              📍 BUSCAR DIRECCIÓN
-            </Text>
-          ) : null}
-          
-          <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', alignSelf: 'center' }} />
-
-          {isKeyboardVisible && (
-            <TouchableOpacity 
-              onPress={() => Keyboard.dismiss()}
-              style={{ paddingHorizontal: 12, paddingVertical: 4, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 12 }}
-            >
-              <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '700' }}>Cerrar ✕</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: !panelReducido }}
-          onPress={() => setPanelReducido(value => !value)} style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 8 }}>
-          <Text style={{ color: '#f8fafc', fontWeight: '700' }}>{panelReducido ? 'Expandir panel' : 'Reducir panel'}</Text>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: true }}
+          onPress={() => { Keyboard.dismiss(); setPanelOculto(true); }} style={styles.closePanel}>
+          <Text style={styles.panelButtonText}>Ocultar panel</Text>
         </TouchableOpacity>
-        {routeView?.ruta ? (
-          <Text style={{ color: '#f8fafc', padding: 8 }}>
-            {routeView.ruta.simulated ? 'Ruta simulada · ' : ''}{(routeView.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(routeView.ruta.durationSeconds / 60)} min
-            {routeView.estimacion ? ' · $' + routeView.estimacion.amount.toLocaleString('es-AR') + ' ARS estimados. El importe final puede variar.' : ''}
-          </Text>
-        ) : routeView?.unavailable || (driving && !position) ? (
-          <Text style={{ color: '#f8fafc', padding: 8 }}>{driving && !position ? 'Esperando una posición reciente del vehículo.' : 'Ruta por calles no disponible.'}</Text>
-        ) : null}
-        {panelReducido && (origenTexto || destinoTexto) ? (
-          <View style={{ marginBottom: 8 }}>
-            {origenTexto ? <Text numberOfLines={1} style={{ color: '#f8fafc' }}>Origen: {origenTexto}</Text> : null}
-            {destinoTexto ? <Text numberOfLines={1} style={{ color: '#f8fafc' }}>Destino: {destinoTexto}</Text> : null}
+        <AdvertisementBanner visible={!estadoViaje} />
+        {isKeyboardVisible && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <Text style={{ color: '#38bdf8', fontSize: 13, fontWeight: '800' }}>BUSCAR DIRECCIÓN</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={Keyboard.dismiss}
+              style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+              <Text style={{ color: '#94a3b8', fontWeight: '700' }}>Cerrar teclado</Text>
+            </TouchableOpacity>
           </View>
-        ) : null}
+        )}
 
-        {!estadoViaje && (!panelReducido || isKeyboardVisible) && (
-          <View style={{ marginBottom: 10, zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
-            {/* Botón Principal: Usar Mi Ubicación Actual (oculto mientras se escribe para dar espacio) */}
-            {!isKeyboardVisible && (
-              <TouchableOpacity 
-                style={{ 
-                  backgroundColor: usandoUbicacionActual ? 'rgba(16, 185, 129, 0.16)' : 'rgba(2, 132, 199, 0.14)', 
-                  borderColor: usandoUbicacionActual ? '#10b981' : 'rgba(56, 189, 248, 0.45)', 
-                  borderWidth: 1.5,
-                  borderRadius: 14,
-                  paddingVertical: 12,
-                  paddingHorizontal: 16,
-                  marginBottom: 14,
-                  flexDirection: 'row',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  gap: 9,
-                }} 
-                onPress={obtenerUbicacionActual}
-                disabled={obteniendoUbicacion}
-              >
-                {obteniendoUbicacion ? (
-                  <ActivityIndicator color="#10b981" size="small" />
-                ) : (
-                  <>
-                    <View style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: 11,
-                      backgroundColor: usandoUbicacionActual ? '#10b981' : '#0284c7',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}>
-                      <Text style={{ fontSize: 12, color: '#fff', fontWeight: 'bold' }}>{usandoUbicacionActual ? '✓' : '📍'}</Text>
-                    </View>
-                    <Text style={{
-                      color: usandoUbicacionActual ? '#34d399' : '#38bdf8',
-                      fontWeight: '800',
-                      fontSize: 14,
-                      letterSpacing: 0.3
-                    }}>
-                      {usandoUbicacionActual ? 'Mi Ubicación GPS Fijada' : 'Usar Mi Ubicación Actual'}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            )}
+        <PanelContent style={isKeyboardVisible ? { flex: 1 } : undefined}>
+          {estadoViaje && (
+            <View style={[styles.statusCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
+              {choferAsignado && choferAsignado.foto_url && (
+                <Image
+                  source={{ uri: choferAsignado.foto_url }}
+                  style={{ width: 60, height: 60, borderRadius: 30, alignSelf: 'center', marginBottom: 10, borderWidth: 2, borderColor: theme.accent }}
+                />
+              )}
+              <Text style={[styles.statusText, { color: '#ffffff', lineHeight: 22 }]}>{estadoViaje}</Text>
+              {mensajeEspera && (
+                <Text style={{ marginTop: 10, color: '#f59e0b', fontWeight: 'bold', textAlign: 'center' }}>
+                  ⏳ {mensajeEspera}
+                </Text>
+              )}
+              {choferAsignado && !estadoViaje.includes('finalizado') && (
+                <TouchableOpacity
+                  style={{
+                    marginTop: 14,
+                    backgroundColor: '#25D366',
+                    paddingVertical: 11,
+                    paddingHorizontal: 16,
+                    borderRadius: 12,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    shadowColor: '#25D366',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.35,
+                    shadowRadius: 8,
+                    elevation: 4
+                  }}
+                  onPress={compartirViajeWhatsApp}
+                >
+                  <Text style={{ fontSize: 18 }}>🛡️</Text>
+                  <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 14 }}>
+                    Compartir mi viaje por WhatsApp
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+          {routeView?.ruta ? (
+            <Text style={{ color: '#f8fafc', padding: 8 }}>
+              {routeView.ruta.simulated ? 'Ruta simulada · ' : ''}{(routeView.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(routeView.ruta.durationSeconds / 60)} min
+              {routeView.estimacion ? ' · $' + routeView.estimacion.amount.toLocaleString('es-AR') + ' ARS estimados. El importe final puede variar.' : ''}
+            </Text>
+          ) : routeView?.unavailable || (driving && !position) ? (
+            <Text style={{ color: '#f8fafc', padding: 8 }}>{driving && !position ? 'Esperando una posición reciente del vehículo.' : 'Ruta por calles no disponible.'}</Text>
+          ) : null}
+          {!estadoViaje && (
+            <View style={{ marginBottom: 10, zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
+              {/* Botón Principal: Usar Mi Ubicación Actual (oculto mientras se escribe para dar espacio) */}
+              {!isKeyboardVisible && (
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: usandoUbicacionActual ? 'rgba(16, 185, 129, 0.16)' : 'rgba(2, 132, 199, 0.14)',
+                    borderColor: usandoUbicacionActual ? '#10b981' : 'rgba(56, 189, 248, 0.45)',
+                    borderWidth: 1.5,
+                    borderRadius: 14,
+                    paddingVertical: 12,
+                    paddingHorizontal: 16,
+                    marginBottom: 14,
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    gap: 9,
+                  }}
+                  onPress={obtenerUbicacionActual}
+                  disabled={obteniendoUbicacion}
+                >
+                  {obteniendoUbicacion ? (
+                    <ActivityIndicator color="#10b981" size="small" />
+                  ) : (
+                    <>
+                      <View style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: 11,
+                        backgroundColor: usandoUbicacionActual ? '#10b981' : '#0284c7',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <Text style={{ fontSize: 12, color: '#fff', fontWeight: 'bold' }}>{usandoUbicacionActual ? '✓' : '📍'}</Text>
+                      </View>
+                      <Text style={{
+                        color: usandoUbicacionActual ? '#34d399' : '#38bdf8',
+                        fontWeight: '800',
+                        fontSize: 14,
+                        letterSpacing: 0.3
+                      }}>
+                        {usandoUbicacionActual ? 'Mi Ubicación GPS Fijada' : 'Usar Mi Ubicación Actual'}
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              )}
 
-            {/* Contenedor Ejecutivo de Ruta (Origen & Destino conectados) */}
-            <View style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.03)',
-              borderRadius: 16,
-              borderWidth: 1,
-              borderColor: 'rgba(255, 255, 255, 0.08)',
-              padding: 12,
-              marginBottom: isKeyboardVisible ? 6 : 14,
-              flex: isKeyboardVisible ? 1 : undefined
-            }}>
-              <View style={{ flexDirection: 'row', alignItems: 'stretch', flex: isKeyboardVisible ? 1 : undefined }}>
-                {/* Conector vertical didáctico */}
-                <View style={{ width: 22, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 14, marginRight: 8 }}>
-                  <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#10b981' }} />
-                  <View style={{ height: 32, width: 2, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 4 }} />
-                  <View style={{ width: 10, height: 10, borderRadius: 2, backgroundColor: '#ef4444' }} />
-                </View>
-
-                {/* Inputs de Origen y Destino */}
-                <View style={{ flex: 1 }}>
-                  <View style={{ zIndex: 20, marginBottom: 10 }}>
-                    <GooglePlacesAutocomplete
-                      ref={origenRef}
-                      placeholder="¿Dónde te buscamos?"
-                      fetchDetails={true}
-                      enablePoweredByContainer={false}
-                      keyboardShouldPersistTaps="always"
-                      listViewProps={{
-                        keyboardShouldPersistTaps: 'always',
-                        nestedScrollEnabled: true,
-                      }}
-                      debounce={300}
-                      onFail={(err) => console.log('Places Origen error:', err)}
-                      textInputProps={{
-                        onChangeText: (text) => {
-                          setOrigenTexto(text);
-                          if (usandoUbicacionActual) setUsandoUbicacionActual(false);
-                        },
-                        placeholderTextColor: '#64748b',
-                        returnKeyType: 'search',
-                        onSubmitEditing: async () => {
-                          Keyboard.dismiss();
-                          if (!coordsOrigen && origenTexto && origenTexto.trim().length > 0) {
-                            const geo = await resolverGeocodificacion(origenTexto.trim());
-                            if (geo) {
-                              setCoordsOrigen({ lat: geo.lat, lng: geo.lng });
-                              setOrigenTexto(geo.formattedAddress);
-                              if (origenRef.current) origenRef.current.setAddressText(geo.formattedAddress);
-                            }
-                          }
-                        }
-                      }}
-                      onPress={(data, details = null) => {
-                        setUsandoUbicacionActual(false);
-                        setOrigenTexto(data.description);
-                        Keyboard.dismiss();
-                        if (details?.geometry?.location) {
-                          const lat = details.geometry.location.lat;
-                          const lng = details.geometry.location.lng;
-                          setCoordsOrigen({ lat, lng });
-                          if (mapRef.current) {
-                            mapRef.current.animateToRegion({
-                              latitude: lat,
-                              longitude: lng,
-                              latitudeDelta: 0.015,
-                              longitudeDelta: 0.015,
-                            }, 1000);
-                          }
-                        }
-                      }}
-                      requestUrl={placesRequest}
-                      query={{
-                        language: 'es',
-                        components: 'country:ar',
-                        location: CASILDA_LOCATION,
-                        radius: CASILDA_RADIUS,
-                        strictbounds: true,
-                      }}
-                      styles={googlePlacesStyles}
-                    />
-                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
+              {/* Contenedor Ejecutivo de Ruta (Origen & Destino conectados) */}
+              <View style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: 'rgba(255, 255, 255, 0.08)',
+                padding: 12,
+                marginBottom: isKeyboardVisible ? 6 : 14,
+                flex: isKeyboardVisible ? 1 : undefined
+              }}>
+                <View style={{ flexDirection: 'row', alignItems: 'stretch', flex: isKeyboardVisible ? 1 : undefined }}>
+                  {/* Conector vertical didáctico */}
+                  <View style={{ width: 22, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 14, marginRight: 8 }}>
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#10b981' }} />
+                    <View style={{ height: 32, width: 2, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 4 }} />
+                    <View style={{ width: 10, height: 10, borderRadius: 2, backgroundColor: '#ef4444' }} />
                   </View>
 
-                  <View style={{ zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
-                    <GooglePlacesAutocomplete
-                      ref={destinoRef}
-                      placeholder="¿A dónde vas?"
-                      fetchDetails={true}
-                      enablePoweredByContainer={false}
-                      keyboardShouldPersistTaps="always"
-                      listViewProps={{
-                        keyboardShouldPersistTaps: 'always',
-                        nestedScrollEnabled: true,
-                      }}
-                      debounce={300}
-                      onFail={(err) => console.log('Places Destino error:', err)}
-                      textInputProps={{
-                        onChangeText: (text) => setDestinoTexto(text),
-                        placeholderTextColor: '#64748b',
-                        returnKeyType: 'search',
-                        onSubmitEditing: async () => {
-                          Keyboard.dismiss();
-                          if (!coordsDestino && destinoTexto && destinoTexto.trim().length > 0) {
-                            const geo = await resolverGeocodificacion(destinoTexto.trim());
-                            if (geo) {
-                              setCoordsDestino({ lat: geo.lat, lng: geo.lng });
-                              setDestinoTexto(geo.formattedAddress);
-                              if (destinoRef.current) destinoRef.current.setAddressText(geo.formattedAddress);
+                  {/* Inputs de Origen y Destino */}
+                  <View style={{ flex: 1 }}>
+                    <View style={{ zIndex: 20, marginBottom: 10 }}>
+                      <GooglePlacesAutocomplete
+                        ref={origenRef}
+                        placeholder="¿Dónde te buscamos?"
+                        fetchDetails={true}
+                        enablePoweredByContainer={false}
+                        keyboardShouldPersistTaps="always"
+                        listViewProps={{
+                          keyboardShouldPersistTaps: 'always',
+                          nestedScrollEnabled: true,
+                        }}
+                        debounce={300}
+                        onFail={(err) => console.log('Places Origen error:', err)}
+                        textInputProps={{
+                          onChangeText: (text) => {
+                            setOrigenTexto(text);
+                            if (usandoUbicacionActual) setUsandoUbicacionActual(false);
+                          },
+                          placeholderTextColor: '#64748b',
+                          returnKeyType: 'search',
+                          onSubmitEditing: async () => {
+                            Keyboard.dismiss();
+                            if (!coordsOrigen && origenTexto && origenTexto.trim().length > 0) {
+                              const geo = await resolverGeocodificacion(origenTexto.trim());
+                              if (geo) {
+                                setCoordsOrigen({ lat: geo.lat, lng: geo.lng });
+                                setOrigenTexto(geo.formattedAddress);
+                                if (origenRef.current) origenRef.current.setAddressText(geo.formattedAddress);
+                              }
                             }
                           }
-                        }
-                      }}
-                      onPress={(data, details = null) => {
-                        setDestinoTexto(data.description);
-                        Keyboard.dismiss();
-                        if (details?.geometry?.location) {
-                          const destLat = details.geometry.location.lat;
-                          const destLng = details.geometry.location.lng;
-                          setCoordsDestino({ lat: destLat, lng: destLng });
-                          if (mapRef.current) {
-                            if (coordsOrigen) {
-                              mapRef.current.fitToCoordinates([
-                                { latitude: coordsOrigen.lat, longitude: coordsOrigen.lng },
-                                { latitude: destLat, longitude: destLng }
-                              ], {
-                                edgePadding: { top: 120, right: 60, bottom: 32, left: 60 },
-                                animated: true,
-                              });
-                            } else {
+                        }}
+                        onPress={(data, details = null) => {
+                          setUsandoUbicacionActual(false);
+                          setOrigenTexto(data.description);
+                          Keyboard.dismiss();
+                          if (details?.geometry?.location) {
+                            const lat = details.geometry.location.lat;
+                            const lng = details.geometry.location.lng;
+                            setCoordsOrigen({ lat, lng });
+                            if (mapRef.current) {
                               mapRef.current.animateToRegion({
-                                latitude: destLat,
-                                longitude: destLng,
+                                latitude: lat,
+                                longitude: lng,
                                 latitudeDelta: 0.015,
                                 longitudeDelta: 0.015,
                               }, 1000);
                             }
                           }
-                        }
-                      }}
-                      requestUrl={placesRequest}
-                      query={{
-                        language: 'es',
-                        components: 'country:ar',
-                        location: CASILDA_LOCATION,
-                        radius: CASILDA_RADIUS,
-                        strictbounds: true,
-                      }}
-                      styles={googlePlacesStyles}
-                    />
-                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            {/* Botón Principal: Pedir Taxi Alberdi (visible cuando el teclado está cerrado) */}
-            {!isKeyboardVisible && (
-              <TouchableOpacity 
-                style={{
-                  backgroundColor: '#10b981',
-                  borderRadius: 16,
-                  paddingVertical: 16,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 10,
-                  shadowColor: '#10b981',
-                  shadowOffset: { width: 0, height: 4 },
-                  shadowOpacity: 0.45,
-                  shadowRadius: 12,
-                  elevation: 6
-                }} 
-                onPress={iniciarPedidoTaxi}
-                disabled={solicitando}
-              >
-                {solicitando ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <>
-                    <Text style={{ fontSize: 18 }}>🚖</Text>
-                    <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800', letterSpacing: 0.8 }}>
-                      PEDIR TAXI ALBERDI
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {estadoViaje && (
-          <View style={{ width: '100%', gap: 12 }}>
-            {/* Si es transferencia: Tarjeta ejecutiva de comprobante y Alias */}
-            {metodoPagoSeleccionado === 'transferencia' && choferAsignado && !estadoViaje.includes('finalizado') && (
-              <View style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.04)',
-                borderRadius: 18,
-                borderWidth: 1.5,
-                borderColor: comprobanteAprobado ? '#10b981' : (comprobanteEnviado ? '#eab308' : 'rgba(56, 189, 248, 0.4)'),
-                padding: 14,
-                gap: 10
-              }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 13, letterSpacing: 0.3 }}>
-                    💳 PAGO POR TRANSFERENCIA
-                  </Text>
-                  <View style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 10,
-                    backgroundColor: comprobanteAprobado ? 'rgba(16, 185, 129, 0.2)' : (comprobanteEnviado ? 'rgba(234, 179, 8, 0.2)' : 'rgba(56, 189, 248, 0.15)')
-                  }}>
-                    <Text style={{
-                      color: comprobanteAprobado ? '#10b981' : (comprobanteEnviado ? '#facc15' : '#38bdf8'),
-                      fontWeight: '800',
-                      fontSize: 11
-                    }}>
-                      {comprobanteAprobado ? '✓ Verificado' : (comprobanteEnviado ? '⏳ Enviado' : 'Pendiente')}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Alias Box */}
-                <View style={{
-                  backgroundColor: 'rgba(15, 23, 42, 0.8)',
-                  borderRadius: 12,
-                  padding: 10,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  borderWidth: 1,
-                  borderColor: 'rgba(255, 255, 255, 0.08)'
-                }}>
-                  <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={{ color: '#94a3b8', fontSize: 11, fontWeight: '600' }}>Alias del Chofer (Móvil #{choferAsignado.numero_movil}):</Text>
-                    <Text style={{ color: '#f8fafc', fontSize: 14, fontWeight: '800', marginTop: 2 }} selectable={true}>
-                      {choferAsignado.datos_pago || 'alberdi.central.mp'}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={{
-                      backgroundColor: 'rgba(56, 189, 248, 0.2)',
-                      paddingVertical: 8,
-                      paddingHorizontal: 12,
-                      borderRadius: 10,
-                      borderWidth: 1,
-                      borderColor: 'rgba(56, 189, 248, 0.4)'
-                    }}
-                    onPress={() => copiarAlias(choferAsignado.datos_pago || 'alberdi.central.mp')}
-                  >
-                    <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 12 }}>📋 Copiar</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Estado del comprobante */}
-                {comprobanteAprobado ? (
-                  <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#10b981' }}>
-                    <Text style={{ color: '#34d399', fontWeight: '800', textAlign: 'center', fontSize: 13 }}>
-                      ✅ ¡Comprobante Verificado!
-                    </Text>
-                    <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
-                      El chofer ya inició el viaje hacia tu ubicación.
-                    </Text>
-                  </View>
-                ) : comprobanteEnviado ? (
-                  <View style={{ backgroundColor: 'rgba(234, 179, 8, 0.15)', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#eab308' }}>
-                    <Text style={{ color: '#facc15', fontWeight: '800', textAlign: 'center', fontSize: 13 }}>
-                      ⏳ Comprobante Enviado
-                    </Text>
-                    <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
-                      Esperando que el chofer lo verifique en su pantalla para salir.
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={{ gap: 8 }}>
-                    {comprobanteUri ? (
-                      <View style={{ alignItems: 'center', gap: 8 }}>
-                        <Image source={{ uri: comprobanteUri }} style={{ width: '100%', height: 110, borderRadius: 10, resizeMode: 'cover' }} />
-                        <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
-                          <TouchableOpacity
-                            style={{ flex: 1, backgroundColor: 'rgba(239, 68, 68, 0.2)', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
-                            onPress={() => { setComprobanteUri(null); setComprobanteBase64(null); }}
-                          >
-                            <Text style={{ color: '#f87171', fontWeight: '700', fontSize: 12 }}>✕ Quitar</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={{ flex: 2, backgroundColor: '#10b981', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
-                            onPress={enviarComprobante}
-                            disabled={subiendoComprobante}
-                          >
-                            {subiendoComprobante ? (
-                              <ActivityIndicator color="#fff" size="small" />
-                            ) : (
-                              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>📤 Enviar al Chofer</Text>
-                            )}
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    ) : (
-                      <TouchableOpacity
-                        style={{
-                          backgroundColor: 'rgba(16, 185, 129, 0.18)',
-                          borderWidth: 1.5,
-                          borderColor: '#10b981',
-                          paddingVertical: 12,
-                          paddingHorizontal: 14,
-                          borderRadius: 12,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 8
                         }}
-                        onPress={seleccionarComprobante}
-                      >
-                        <Text style={{ fontSize: 16 }}>📎</Text>
-                        <Text style={{ color: '#34d399', fontWeight: '800', fontSize: 13 }}>
-                          Adjuntar Foto del Comprobante
-                        </Text>
-                      </TouchableOpacity>
-                    )}
+                        requestUrl={placesRequest}
+                        query={{
+                          language: 'es',
+                          components: 'country:ar',
+                          location: CASILDA_LOCATION,
+                          radius: CASILDA_RADIUS,
+                          strictbounds: true,
+                        }}
+                        styles={googlePlacesStyles}
+                      />
+                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
+                    </View>
+
+                    <View style={{ zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
+                      <GooglePlacesAutocomplete
+                        ref={destinoRef}
+                        placeholder="¿A dónde vas?"
+                        fetchDetails={true}
+                        enablePoweredByContainer={false}
+                        keyboardShouldPersistTaps="always"
+                        listViewProps={{
+                          keyboardShouldPersistTaps: 'always',
+                          nestedScrollEnabled: true,
+                        }}
+                        debounce={300}
+                        onFail={(err) => console.log('Places Destino error:', err)}
+                        textInputProps={{
+                          onChangeText: (text) => setDestinoTexto(text),
+                          placeholderTextColor: '#64748b',
+                          returnKeyType: 'search',
+                          onSubmitEditing: async () => {
+                            Keyboard.dismiss();
+                            if (!coordsDestino && destinoTexto && destinoTexto.trim().length > 0) {
+                              const geo = await resolverGeocodificacion(destinoTexto.trim());
+                              if (geo) {
+                                setCoordsDestino({ lat: geo.lat, lng: geo.lng });
+                                setDestinoTexto(geo.formattedAddress);
+                                if (destinoRef.current) destinoRef.current.setAddressText(geo.formattedAddress);
+                              }
+                            }
+                          }
+                        }}
+                        onPress={(data, details = null) => {
+                          setDestinoTexto(data.description);
+                          Keyboard.dismiss();
+                          if (details?.geometry?.location) {
+                            const destLat = details.geometry.location.lat;
+                            const destLng = details.geometry.location.lng;
+                            setCoordsDestino({ lat: destLat, lng: destLng });
+                            if (mapRef.current) {
+                              if (coordsOrigen) {
+                                mapRef.current.fitToCoordinates([
+                                  { latitude: coordsOrigen.lat, longitude: coordsOrigen.lng },
+                                  { latitude: destLat, longitude: destLng }
+                                ], {
+                                  edgePadding: { top: 120, right: 60, bottom: 32, left: 60 },
+                                  animated: true,
+                                });
+                              } else {
+                                mapRef.current.animateToRegion({
+                                  latitude: destLat,
+                                  longitude: destLng,
+                                  latitudeDelta: 0.015,
+                                  longitudeDelta: 0.015,
+                                }, 1000);
+                              }
+                            }
+                          }
+                        }}
+                        requestUrl={placesRequest}
+                        query={{
+                          language: 'es',
+                          components: 'country:ar',
+                          location: CASILDA_LOCATION,
+                          radius: CASILDA_RADIUS,
+                          strictbounds: true,
+                        }}
+                        styles={googlePlacesStyles}
+                      />
+                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
+                    </View>
                   </View>
-                )}
+                </View>
               </View>
-            )}
 
-            {/* Si es efectivo: Recordatorio claro */}
-            {metodoPagoSeleccionado === 'efectivo' && !estadoViaje.includes('finalizado') && (
-              <View style={{
-                backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                borderWidth: 1,
-                borderColor: 'rgba(56, 189, 248, 0.3)',
-                padding: 10,
-                borderRadius: 12
-              }}>
-                <Text style={{ color: '#38bdf8', fontWeight: '700', fontSize: 12, textAlign: 'center' }}>
-                  💵 Método: Efectivo al llegar. Ten listo el dinero para abonar al chofer.
-                </Text>
-              </View>
-            )}
+              {/* Botón Principal: Pedir Taxi Alberdi (visible cuando el teclado está cerrado) */}
+              {!isKeyboardVisible && (
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#10b981',
+                    borderRadius: 16,
+                    paddingVertical: 16,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                    shadowColor: '#10b981',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.45,
+                    shadowRadius: 12,
+                    elevation: 6
+                  }}
+                  onPress={iniciarPedidoTaxi}
+                  disabled={solicitando}
+                >
+                  {solicitando ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <>
+                      <Text style={{ fontSize: 18 }}>🚖</Text>
+                      <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800', letterSpacing: 0.8 }}>
+                        PEDIR TAXI ALBERDI
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
 
-            {/* Botón de estado */}
-            <TouchableOpacity 
-              style={[styles.button, { backgroundColor: estadoViaje.includes('finalizado') ? '#3b82f6' : '#10b981'}]} 
-              onPress={() => {
-                if (estadoViaje.includes('finalizado')) {
-                  if (choferAsignado) {
-                    setTripToRate({
-                      viaje_id: viajeId,
-                      chofer: choferAsignado,
-                      origen: origenTexto,
-                      destino: destinoTexto
-                    });
-                    setEstrellas(5);
-                    setComentarioCalificacion('');
-                    setEtiquetasSeleccionadas([]);
-                    setModalCalificacion(true);
-                  }
-                  setEstadoViaje(null);
-                  setChoferAsignado(null);
-                  setOrigenTexto('');
-                  setDestinoTexto('');
-                  setComprobanteBase64(null);
-                  setComprobanteUri(null);
-                  setComprobanteEnviado(false);
-                  setComprobanteAprobado(false);
-                }
-              }}
-            >
-              <Text style={styles.buttonText}>
-                {estadoViaje.includes('finalizado') ? 'Pedir otro viaje' : 'Taxi Solicitado ✓'}
-              </Text>
-            </TouchableOpacity>
+          {estadoViaje && (
+            <View style={{ width: '100%', gap: 12 }}>
+              {/* Si es transferencia: Tarjeta ejecutiva de comprobante y Alias */}
+              {metodoPagoSeleccionado === 'transferencia' && choferAsignado && !estadoViaje.includes('finalizado') && (
+                <View style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                  borderRadius: 18,
+                  borderWidth: 1.5,
+                  borderColor: comprobanteAprobado ? '#10b981' : (comprobanteEnviado ? '#eab308' : 'rgba(56, 189, 248, 0.4)'),
+                  padding: 14,
+                  gap: 10
+                }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 13, letterSpacing: 0.3 }}>
+                      💳 PAGO POR TRANSFERENCIA
+                    </Text>
+                    <View style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 10,
+                      backgroundColor: comprobanteAprobado ? 'rgba(16, 185, 129, 0.2)' : (comprobanteEnviado ? 'rgba(234, 179, 8, 0.2)' : 'rgba(56, 189, 248, 0.15)')
+                    }}>
+                      <Text style={{
+                        color: comprobanteAprobado ? '#10b981' : (comprobanteEnviado ? '#facc15' : '#38bdf8'),
+                        fontWeight: '800',
+                        fontSize: 11
+                      }}>
+                        {comprobanteAprobado ? '✓ Verificado' : (comprobanteEnviado ? '⏳ Enviado' : 'Pendiente')}
+                      </Text>
+                    </View>
+                  </View>
 
-            {!estadoViaje.includes('finalizado') && !estadoViaje.includes('En viaje') && (
+                  {/* Alias Box */}
+                  <View style={{
+                    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                    borderRadius: 12,
+                    padding: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255, 255, 255, 0.08)'
+                  }}>
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text style={{ color: '#94a3b8', fontSize: 11, fontWeight: '600' }}>Alias del Chofer (Móvil #{choferAsignado.numero_movil}):</Text>
+                      <Text style={{ color: '#f8fafc', fontSize: 14, fontWeight: '800', marginTop: 2 }} selectable={true}>
+                        {choferAsignado.datos_pago || 'alberdi.central.mp'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: 'rgba(56, 189, 248, 0.2)',
+                        paddingVertical: 8,
+                        paddingHorizontal: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: 'rgba(56, 189, 248, 0.4)'
+                      }}
+                      onPress={() => copiarAlias(choferAsignado.datos_pago || 'alberdi.central.mp')}
+                    >
+                      <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 12 }}>📋 Copiar</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Estado del comprobante */}
+                  {comprobanteAprobado ? (
+                    <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#10b981' }}>
+                      <Text style={{ color: '#34d399', fontWeight: '800', textAlign: 'center', fontSize: 13 }}>
+                        ✅ ¡Comprobante Verificado!
+                      </Text>
+                      <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
+                        El chofer ya inició el viaje hacia tu ubicación.
+                      </Text>
+                    </View>
+                  ) : comprobanteEnviado ? (
+                    <View style={{ backgroundColor: 'rgba(234, 179, 8, 0.15)', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#eab308' }}>
+                      <Text style={{ color: '#facc15', fontWeight: '800', textAlign: 'center', fontSize: 13 }}>
+                        ⏳ Comprobante Enviado
+                      </Text>
+                      <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
+                        Esperando que el chofer lo verifique en su pantalla para salir.
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={{ gap: 8 }}>
+                      {comprobanteUri ? (
+                        <View style={{ alignItems: 'center', gap: 8 }}>
+                          <Image source={{ uri: comprobanteUri }} style={{ width: '100%', height: 110, borderRadius: 10, resizeMode: 'cover' }} />
+                          <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: 'rgba(239, 68, 68, 0.2)', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
+                              onPress={() => { setComprobanteUri(null); setComprobanteBase64(null); }}
+                            >
+                              <Text style={{ color: '#f87171', fontWeight: '700', fontSize: 12 }}>✕ Quitar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={{ flex: 2, backgroundColor: '#10b981', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
+                              onPress={enviarComprobante}
+                              disabled={subiendoComprobante}
+                            >
+                              {subiendoComprobante ? (
+                                <ActivityIndicator color="#fff" size="small" />
+                              ) : (
+                                <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>📤 Enviar al Chofer</Text>
+                              )}
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          style={{
+                            backgroundColor: 'rgba(16, 185, 129, 0.18)',
+                            borderWidth: 1.5,
+                            borderColor: '#10b981',
+                            paddingVertical: 12,
+                            paddingHorizontal: 14,
+                            borderRadius: 12,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8
+                          }}
+                          onPress={seleccionarComprobante}
+                        >
+                          <Text style={{ fontSize: 16 }}>📎</Text>
+                          <Text style={{ color: '#34d399', fontWeight: '800', fontSize: 13 }}>
+                            Adjuntar Foto del Comprobante
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Si es efectivo: Recordatorio claro */}
+              {metodoPagoSeleccionado === 'efectivo' && !estadoViaje.includes('finalizado') && (
+                <View style={{
+                  backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(56, 189, 248, 0.3)',
+                  padding: 10,
+                  borderRadius: 12
+                }}>
+                  <Text style={{ color: '#38bdf8', fontWeight: '700', fontSize: 12, textAlign: 'center' }}>
+                    💵 Método: Efectivo al llegar. Ten listo el dinero para abonar al chofer.
+                  </Text>
+                </View>
+              )}
+
+              {/* Botón de estado */}
               <TouchableOpacity
-                style={[styles.button, { backgroundColor: 'rgba(239, 68, 68, 0.16)', borderWidth: 1.5, borderColor: 'rgba(239, 68, 68, 0.45)', paddingVertical: 11 }]}
-                onPress={cancelarViajePasajero}
+                style={[styles.button, { backgroundColor: estadoViaje.includes('finalizado') ? '#3b82f6' : '#10b981'}]}
+                onPress={() => {
+                  if (estadoViaje.includes('finalizado')) {
+                    if (choferAsignado) {
+                      setTripToRate({
+                        viaje_id: viajeId,
+                        chofer: choferAsignado,
+                        origen: origenTexto,
+                        destino: destinoTexto
+                      });
+                      setEstrellas(5);
+                      setComentarioCalificacion('');
+                      setEtiquetasSeleccionadas([]);
+                      setModalCalificacion(true);
+                    }
+                    setEstadoViaje(null);
+                    setChoferAsignado(null);
+                    setOrigenTexto('');
+                    setDestinoTexto('');
+                    setComprobanteBase64(null);
+                    setComprobanteUri(null);
+                    setComprobanteEnviado(false);
+                    setComprobanteAprobado(false);
+                  }
+                }}
               >
-                <Text style={[styles.buttonText, { color: '#f87171', fontSize: 13 }]}>✕ Cancelar Viaje</Text>
+                <Text style={styles.buttonText}>
+                  {estadoViaje.includes('finalizado') ? 'Pedir otro viaje' : 'Taxi Solicitado ✓'}
+                </Text>
               </TouchableOpacity>
-            )}
-          </View>
-        )}
+
+              {!estadoViaje.includes('finalizado') && !estadoViaje.includes('En viaje') && (
+                <TouchableOpacity
+                  style={[styles.button, { backgroundColor: 'rgba(239, 68, 68, 0.16)', borderWidth: 1.5, borderColor: 'rgba(239, 68, 68, 0.45)', paddingVertical: 11 }]}
+                  onPress={cancelarViajePasajero}
+                >
+                  <Text style={[styles.buttonText, { color: '#f87171', fontSize: 13 }]}>✕ Cancelar Viaje</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </PanelContent>
       </View>
 
       {/* Modal Selector de Método de Pago Fuera de Casilda */}
@@ -2394,6 +2390,26 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
+  openPanel: {
+    position: 'absolute',
+    right: 12,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    justifyContent: 'center',
+    zIndex: 26,
+    elevation: 16,
+  },
+  closePanel: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 18,
+  },
+  panelButtonText: {
+    color: '#f8fafc',
+    fontWeight: '700',
+  },
   bottomCard: {
     position: 'absolute',
     bottom: 0,
@@ -2421,12 +2437,11 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   statusCard: {
-    position: 'absolute',
-    top: 20,
+    marginVertical: 8,
     alignSelf: 'center',
-    paddingHorizontal: 22,
-    paddingVertical: 16,
-    borderRadius: 22,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
     backgroundColor: 'rgba(15, 23, 42, 0.94)',
     borderWidth: 1.5,
     borderColor: '#10b981',

@@ -505,7 +505,7 @@ function OperatorAccess({ children }) {
   }, [checking]);
   if (ready) return children;
   return <main className="page-container" role="status">
-    {checking ? 'Comprobando el acceso al panel?' : 'Este navegador no est? autorizado para acceder al panel.'}
+    {checking ? 'Comprobando el acceso al panel…' : 'Este navegador no está autorizado para acceder al panel.'}
   </main>;
 }
 export default function App() {

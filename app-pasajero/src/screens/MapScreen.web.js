@@ -18,7 +18,7 @@ const receiptFormat = /^(image\/(jpeg|png|webp))$/;
 const receiptLimit = 5 * 1024 * 1024;
 
 export default function MapScreen({ route, navigation }) {
-  const [panelReducido, setPanelReducido] = useState(false);
+  const [panelOculto, setPanelOculto] = useState(false);
   const [solicitando, setSolicitando] = useState(false);
   const [estadoViaje, setEstadoViaje] = useState(null);
   const [choferAsignado, setChoferAsignado] = useState(null);
@@ -835,12 +835,30 @@ export default function MapScreen({ route, navigation }) {
         }} style={{ position: 'absolute', top: 8, left: 8, zIndex: 20, padding: 10, backgroundColor: '#0b1320', borderRadius: 8 }}>
           <Text style={{ color: '#f8fafc' }}>Abrir mapa</Text>
         </TouchableOpacity>
+
+      </View>
+
+      {panelOculto && (
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: false }}
+          onPress={() => setPanelOculto(false)}
+          style={[styles.openPanel, { backgroundColor: theme.cardBg, bottom: 12 }]}>
+          <Text style={styles.panelButtonText}>Expandir panel</Text>
+        </TouchableOpacity>
+      )}
+      <View style={[styles.bottomCard, { backgroundColor: theme.cardBg, display: panelOculto ? 'none' : 'flex' }]}>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: true }}
+          onPress={() => setPanelOculto(true)} style={styles.closePanel}>
+          <Text style={styles.panelButtonText}>Ocultar panel</Text>
+        </TouchableOpacity>
+        <AdvertisementBanner visible={!estadoViaje} />
+
+
         {estadoViaje && (
           <View style={[styles.statusCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
             {choferAsignado && choferAsignado.foto_url && (
-              <img 
-                src={choferAsignado.foto_url} 
-                alt="Chofer" 
+              <img
+                src={choferAsignado.foto_url}
+                alt="Chofer"
                 style={{ width: 60, height: 60, borderRadius: '50%', alignSelf: 'center', marginBottom: 10, borderWidth: 2, borderColor: theme.accent }}
               />
             )}
@@ -897,15 +915,6 @@ export default function MapScreen({ route, navigation }) {
             )}
           </View>
         )}
-      </View>
-      
-      <View style={[styles.bottomCard, { backgroundColor: theme.cardBg }]}>
-        <AdvertisementBanner visible={!estadoViaje} />
-        {/* Barra superior estilizada tipo bottom-sheet */}
-        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: !panelReducido }}
-          onPress={() => setPanelReducido(value => !value)} style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 8 }}>
-          <Text style={{ color: '#f8fafc', fontWeight: '700' }}>{panelReducido ? 'Expandir panel' : 'Reducir panel'}</Text>
-        </TouchableOpacity>
         {routeView?.ruta ? (
           <Text style={{ color: '#f8fafc', padding: 8 }}>
             {routeView.ruta.simulated ? 'Ruta simulada · ' : ''}{(routeView.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(routeView.ruta.durationSeconds / 60)} min
@@ -914,14 +923,7 @@ export default function MapScreen({ route, navigation }) {
         ) : routeView?.unavailable || (driving && !position) ? (
           <Text style={{ color: '#f8fafc', padding: 8 }}>{driving && !position ? 'Esperando una posición reciente del vehículo.' : 'Ruta por calles no disponible.'}</Text>
         ) : null}
-        {panelReducido && (origenTexto || destinoTexto) ? (
-          <View style={{ marginBottom: 8 }}>
-            {origenTexto ? <Text numberOfLines={1} style={{ color: '#f8fafc' }}>Origen: {origenTexto}</Text> : null}
-            {destinoTexto ? <Text numberOfLines={1} style={{ color: '#f8fafc' }}>Destino: {destinoTexto}</Text> : null}
-          </View>
-        ) : null}
-
-        {!estadoViaje && (!panelReducido) && (
+        {!estadoViaje && (
           <View style={{ marginBottom: 10, zIndex: 10 }}>
             {/* Botón Principal: Usar Mi Ubicación Actual (Dark Glassmorphism) */}
             <TouchableOpacity 
@@ -1821,16 +1823,16 @@ const styles = StyleSheet.create({
   },
   mapPlaceholder: {
     flex: 1,
+    minHeight: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },
   statusCard: {
-    position: 'absolute',
-    top: 20,
+    marginVertical: 8,
     alignSelf: 'center',
-    paddingHorizontal: 22,
-    paddingVertical: 16,
-    borderRadius: 22,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
     backgroundColor: 'rgba(15, 23, 42, 0.94)',
     borderWidth: 1.5,
     borderColor: '#10b981',
@@ -1844,14 +1846,34 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
   },
+  openPanel: {
+    position: 'absolute',
+    right: 12,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    justifyContent: 'center',
+    zIndex: 26,
+    elevation: 16,
+  },
+  closePanel: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 18,
+  },
+  panelButtonText: {
+    color: '#f8fafc',
+    fontWeight: '700',
+  },
   bottomCard: {
     flexShrink: 0,
-    maxHeight: '72%',
+    maxHeight: '65%',
     overflow: 'auto',
     width: '100%',
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 36,
+    paddingBottom: 16,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1.5,

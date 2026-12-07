@@ -5,7 +5,7 @@ import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, readAttachment, readTripReceipt, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
 import { API_URL as SOCKET_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Alert, AppState, Image, Dimensions, Vibration, ActivityIndicator, Modal, Linking, Platform } from 'react-native';
+import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Alert, AppState, Image, Dimensions, ScrollView, Vibration, ActivityIndicator, Modal, Linking, Platform } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
@@ -57,12 +57,13 @@ try {
 }
 
 export default function MainScreen({ route, navigation }) {
-  const [panelReducido, setPanelReducido] = useState(false);
+  const [panelOculto, setPanelOculto] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
   const [followMap, setFollowMap] = useState(true);
   const followMapRef = useRef(true);
   function setMapFollowing(value) { followMapRef.current = value; setFollowMap(value); }
   const insets = useSafeAreaInsets();
+  const panelBottomPadding = panelOculto ? insets.bottom + 56 : panelHeight;
   const mapRef = useRef(null);
   // Estado automático: el chofer inicia siempre como LIBRE (isOnline = true) y pasa a OCUPADO solo cuando tiene viaje activo
   const [isOnline, setIsOnline] = useState(true);
@@ -692,14 +693,6 @@ export default function MainScreen({ route, navigation }) {
         const estadoInicial = calcularEstadoNavegacionEnVivo(ruta, startLat, startLng, 1);
         setNavStatus(estadoInicial);
 
-        if (followMapRef.current && mapRef.current && ruta.coordinates?.length >= 2) {
-          try {
-            mapRef.current.fitToCoordinates(ruta.coordinates, {
-              edgePadding: { top: 140, right: 50, bottom: 32, left: 50 },
-              animated: true,
-            });
-          } catch (e) {}
-        }
       }
     })();
 
@@ -709,6 +702,14 @@ export default function MainScreen({ route, navigation }) {
   }, [activeTrip?.id, activeTrip?.estado, gpsLat, gpsLng]);
 
   // Actualizar las indicaciones ("En 200 m gire a la derecha...") en tiempo real a medida que el chofer avanza con el GPS
+  useEffect(() => {
+    if (!followMapRef.current || !mapRef.current || !(guidedRoute?.coordinates?.length >= 2)) return;
+    mapRef.current.fitToCoordinates(guidedRoute.coordinates, {
+      edgePadding: { top: 140, right: 50, bottom: 32, left: 50 },
+      animated: true,
+    });
+  }, [guidedRoute, panelBottomPadding]);
+
   useEffect(() => {
     if (!guidedRoute || !location) return;
     const nuevoEstado = calcularEstadoNavegacionEnVivo(
@@ -1044,7 +1045,7 @@ export default function MainScreen({ route, navigation }) {
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       <MapView
-        mapPadding={{ top: 0, left: 0, right: 0, bottom: panelHeight }}
+        mapPadding={{ top: 0, left: 0, right: 0, bottom: panelBottomPadding }}
         ref={mapRef}
         onPanDrag={() => setMapFollowing(false)}
         provider={PROVIDER_GOOGLE}
@@ -1298,356 +1299,368 @@ export default function MainScreen({ route, navigation }) {
         </View>
       )}
 
-      <View onLayout={event => setPanelHeight(event.nativeEvent.layout.height)} style={[styles.bottomCard, { backgroundColor: theme.cardBg, paddingBottom: Math.max(insets.bottom + 20, 48) }]}>
-        <AdvertisementBanner visible={!activeTrip && !incomingRide && !viajeTelefonicoActivo && !isOnline} />
-        {/* Barra superior estilo bottom-sheet */}
-        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: !panelReducido }}
-          onPress={() => setPanelReducido(value => !value)} style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 8 }}>
-          <Text style={{ color: '#f8fafc', fontWeight: '700' }}>{panelReducido ? 'Expandir panel' : 'Reducir panel'}</Text>
+      {panelOculto && (
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: false }}
+          onPress={() => setPanelOculto(false)}
+          style={[styles.openPanel, { backgroundColor: theme.cardBg, bottom: insets.bottom + 8 }]}>
+          <Text style={styles.panelButtonText}>Expandir panel</Text>
         </TouchableOpacity>
-        {tripQuote?.estimacion && (
-          <Text style={{ color: '#f8fafc', marginBottom: 6 }}>
-            {tripQuote.ruta.simulated ? 'Ruta simulada · ' : ''}{(tripQuote.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(tripQuote.ruta.durationSeconds / 60)} min ·  ${tripQuote.estimacion.amount.toLocaleString('es-AR')} ARS estimados
-          </Text>
-        )}
-        {activeTrip && !guidedRoute && (
-          <Text style={{ color: '#f8fafc', marginBottom: 6 }}>{gpsLat == null || gpsLng == null ? 'Esperando una posición GPS reciente.' : 'Ruta guiada no disponible.'}</Text>
-        )}
-        {activeTrip && (
-          <View style={{ marginBottom: 8 }}>
-            {!panelReducido && activeTrip.origen_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Origen: {activeTrip.origen_direccion}</Text>}
-            {activeTrip.destino_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Destino: {activeTrip.destino_direccion}</Text>}
-          </View>
-        )}
+      )}
+      <View onLayout={event => {
+        if (!panelOculto) setPanelHeight(event.nativeEvent.layout.height);
+      }} style={[styles.bottomCard, { backgroundColor: theme.cardBg, display: panelOculto ? 'none' : 'flex', paddingBottom: insets.bottom + 12, maxHeight: '65%' }]}>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: true }}
+          onPress={() => setPanelOculto(true)} style={styles.closePanel}>
+          <Text style={styles.panelButtonText}>Ocultar panel</Text>
+        </TouchableOpacity>
+        <ScrollView>
+          <AdvertisementBanner visible={!activeTrip && !incomingRide && !viajeTelefonicoActivo && !isOnline} />
 
-        {/* Tarjeta Ejecutiva de Resumen del Turno */}
-        {!panelReducido && (<View style={{
-          backgroundColor: 'rgba(255, 255, 255, 0.03)',
-          borderWidth: 1,
-          borderColor: 'rgba(255, 255, 255, 0.08)',
-          borderRadius: 16,
-          paddingVertical: 12,
-          paddingHorizontal: 16,
-          marginBottom: 14,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between'
-        }}>
-          <View>
-            <Text style={{ color: '#94a3b8', fontSize: 11, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase' }}>
-              Recaudación de Hoy
+
+          {tripQuote?.estimacion && (
+            <Text style={{ color: '#f8fafc', marginBottom: 6 }}>
+              {tripQuote.ruta.simulated ? 'Ruta simulada · ' : ''}{(tripQuote.ruta.distanceMeters / 1000).toFixed(1)} km · {Math.ceil(tripQuote.ruta.durationSeconds / 60)} min ·  ${tripQuote.estimacion.amount.toLocaleString('es-AR')} ARS estimados
             </Text>
-            <Text style={{ color: '#10b981', fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>
-              ${recaudacionHoy.toLocaleString('es-AR')}
-            </Text>
-          </View>
+          )}
+          {activeTrip && !guidedRoute && (
+            <Text style={{ color: '#f8fafc', marginBottom: 6 }}>{gpsLat == null || gpsLng == null ? 'Esperando una posición GPS reciente.' : 'Ruta guiada no disponible.'}</Text>
+          )}
+          {activeTrip && (
+            <View style={{ marginBottom: 8 }}>
+              {activeTrip.origen_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Origen: {activeTrip.origen_direccion}</Text>}
+              {activeTrip.destino_direccion && <Text numberOfLines={2} style={{ color: '#f8fafc' }}>Destino: {activeTrip.destino_direccion}</Text>}
+            </View>
+          )}
+
+          {/* Tarjeta Ejecutiva de Resumen del Turno */}
           <View style={{
-            backgroundColor: (activeTrip || viajeTelefonicoActivo) ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.15)',
+            backgroundColor: 'rgba(255, 255, 255, 0.03)',
             borderWidth: 1,
-            borderColor: (activeTrip || viajeTelefonicoActivo) ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.4)',
-            paddingVertical: 6,
-            paddingHorizontal: 10,
-            borderRadius: 12,
-            alignItems: 'flex-end'
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            paddingVertical: 12,
+            paddingHorizontal: 16,
+            marginBottom: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between'
           }}>
-            <Text style={{ color: '#cbd5e1', fontSize: 11, fontWeight: '600' }}>
-              Móvil #{chofer.numero_movil || '14'}
-            </Text>
-            <Text style={{ color: (activeTrip || viajeTelefonicoActivo) ? '#f87171' : '#34d399', fontSize: 11, fontWeight: '800' }}>
-              {(activeTrip || viajeTelefonicoActivo) ? '● Ocupado (En Viaje)' : '● Libre (Automático)'}
-            </Text>
-          </View>
-        </View>)}
-        
-        {viajeTelefonicoActivo ? (
-          <View style={{ width: '100%', alignItems: 'center' }}>
-            <View style={{
-              backgroundColor: 'rgba(245, 158, 11, 0.12)',
-              borderColor: '#f59e0b',
-              borderWidth: 1.5,
-              borderRadius: 16,
-              padding: 16,
-              width: '100%',
-              marginBottom: 14,
-              alignItems: 'center'
-            }}>
-              <Text style={{ fontSize: 26, marginBottom: 4 }}>📞</Text>
-              <Text style={{ color: '#f8fafc', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
-                VIAJE TELEFÓNICO ASIGNADO
+            <View>
+              <Text style={{ color: '#94a3b8', fontSize: 11, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase' }}>
+                Recaudación de Hoy
               </Text>
-              <Text style={{ color: '#cbd5e1', fontSize: 12, textAlign: 'center', marginTop: 2 }}>
-                Asignado por Operador desde la Base
-              </Text>
-              
-              <View style={{
-                backgroundColor: 'rgba(16, 185, 129, 0.2)',
-                borderColor: '#10b981',
-                borderWidth: 1,
-                borderRadius: 8,
-                paddingVertical: 4,
-                paddingHorizontal: 10,
-                marginTop: 8
-              }}>
-                <Text style={{ color: '#10b981', fontWeight: 'bold', fontSize: 12 }}>
-                  ✓ 0% Comisión (Sin retención de app)
-                </Text>
-              </View>
-              <Text style={{ color: '#94a3b8', fontSize: 11, textAlign: 'center', marginTop: 8 }}>
-                La aplicación no recibirá solicitudes hasta que finalices este viaje.
+              <Text style={{ color: '#10b981', fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>
+                ${recaudacionHoy.toLocaleString('es-AR')}
               </Text>
             </View>
-
-            <TouchableOpacity 
-              style={[styles.button, { backgroundColor: '#10b981', width: '100%', shadowColor: '#10b981', shadowOpacity: 0.45, elevation: 6 }]}
-              onPress={finalizarViajeTelefonico}
-            >
-              <Text style={styles.buttonText}>✓ Finalizar Viaje y Ponerme Libre</Text>
-            </TouchableOpacity>
-          </View>
-        ) : activeTrip && activeTrip.estado !== 'en_viaje' ? (
-          <>
-            {/* Control de Comprobante / Pago Anticipado */}
-            {activeTrip.metodo_pago === 'transferencia' && (
-              <View style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.04)',
-                borderWidth: 1.5,
-                borderColor: comprobanteAprobado ? '#10b981' : (comprobanteRecibido ? '#eab308' : 'rgba(56, 189, 248, 0.4)'),
-                padding: 14,
-                borderRadius: 16,
-                marginBottom: 12,
-                gap: 10
-              }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 13 }}>
-                    💳 COMPROBANTE DE TRANSFERENCIA
-                  </Text>
-                  <View style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 10,
-                    backgroundColor: comprobanteAprobado ? 'rgba(16, 185, 129, 0.2)' : (comprobanteRecibido ? 'rgba(234, 179, 8, 0.2)' : 'rgba(56, 189, 248, 0.15)')
-                  }}>
-                    <Text style={{
-                      color: comprobanteAprobado ? '#10b981' : (comprobanteRecibido ? '#facc15' : '#38bdf8'),
-                      fontWeight: '800',
-                      fontSize: 11
-                    }}>
-                      {comprobanteAprobado ? '✓ Aprobado' : (comprobanteRecibido ? '📄 Recibido' : 'Esperando')}
-                    </Text>
-                  </View>
-                </View>
-
-                {comprobanteRecibido ? (
-                  <View style={{ alignItems: 'center', gap: 10 }}>
-                    <TouchableOpacity 
-                      style={{ width: '100%', alignItems: 'center' }}
-                      onPress={() => setModalVerComprobante(true)}
-                    >
-                      <Image 
-                        source={{ uri: comprobanteRecibido }} 
-                        style={{ width: '100%', height: 110, borderRadius: 10, resizeMode: 'cover' }} 
-                      />
-                      <Text style={{ color: '#38bdf8', fontSize: 12, fontWeight: '700', marginTop: 4 }}>
-                        🔍 Toca para ampliar comprobante
-                      </Text>
-                    </TouchableOpacity>
-
-                    {comprobanteAprobado ? (
-                      <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: 10, borderRadius: 10, width: '100%' }}>
-                        <Text style={{ color: '#34d399', fontWeight: '800', textAlign: 'center', fontSize: 13 }}>
-                          ✓ Pago Verificado con Éxito
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
-                        <TouchableOpacity
-                          style={{ flex: 1, backgroundColor: 'rgba(239, 68, 68, 0.2)', borderWidth: 1, borderColor: '#ef4444', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
-                          onPress={() => responderComprobante('rechazado')}
-                          disabled={validandoComprobante}
-                        >
-                          <Text style={{ color: '#f87171', fontWeight: '800', fontSize: 13 }}>✕ Rechazar</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={{ flex: 2, backgroundColor: '#10b981', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
-                          onPress={() => responderComprobante('aprobado')}
-                          disabled={validandoComprobante}
-                        >
-                          {validandoComprobante ? (
-                            <ActivityIndicator color="#fff" size="small" />
-                          ) : (
-                            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>✅ Validar y Salir</Text>
-                          )}
-                        </TouchableOpacity>
-                      </View>
-                    )}
-                  </View>
-                ) : (
-                  <View style={{ backgroundColor: 'rgba(234, 179, 8, 0.12)', padding: 10, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(234, 179, 8, 0.3)' }}>
-                    <Text style={{ color: '#facc15', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
-                      ⏳ El pasajero está realizando la transferencia y adjuntará la captura en la app...
-                    </Text>
-                  </View>
-                )}
-              </View>
-            )}
-
-            {activeTrip.metodo_pago === 'efectivo' && activeTrip.es_fuera_de_casilda && (
-              <View style={{
-                backgroundColor: 'rgba(56, 189, 248, 0.12)',
-                borderWidth: 1,
-                borderColor: 'rgba(56, 189, 248, 0.35)',
-                padding: 10,
-                borderRadius: 12,
-                marginBottom: 10
-              }}>
-                <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 12, textAlign: 'center' }}>
-                  💵 PAGO EN EFECTIVO (FUERA DE CASILDA)
-                </Text>
-                <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
-                  El pasajero confirmó su espera en el lugar y abonará en mano.
-                </Text>
-              </View>
-            )}
-
-            {activeTrip.es_jubilado && (
-              <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.12)', padding: 14, borderRadius: 14, marginBottom: 12, borderColor: '#10b981', borderWidth: 1.5 }}>
-                <Text style={{ color: '#10b981', fontWeight: 'bold', textAlign: 'center', marginBottom: 8, fontSize: 14 }}>
-                  🛡️ Este viaje aplica Tarifa Jubilado
-                </Text>
-                <TouchableOpacity 
-                  style={[styles.button, { backgroundColor: confirmadoJubilado ? '#10b981' : 'transparent', borderWidth: 1.5, borderColor: '#10b981', paddingVertical: 10 }]}
-                  onPress={() => setConfirmadoJubilado(!confirmadoJubilado)}
-                >
-                  <Text style={[styles.buttonText, { color: confirmadoJubilado ? 'white' : '#10b981', fontSize: 14 }]}>
-                    {confirmadoJubilado ? '✓ Identidad Confirmada' : 'Tocar para Confirmar DNI'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
             <View style={{
-              backgroundColor: 'rgba(56, 189, 248, 0.1)',
-              borderColor: 'rgba(56, 189, 248, 0.3)',
+              backgroundColor: (activeTrip || viajeTelefonicoActivo) ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.15)',
               borderWidth: 1,
+              borderColor: (activeTrip || viajeTelefonicoActivo) ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.4)',
+              paddingVertical: 6,
+              paddingHorizontal: 10,
               borderRadius: 12,
-              padding: 10,
-              marginBottom: 10,
-              width: '100%',
-              alignItems: 'center'
+              alignItems: 'flex-end'
             }}>
-              <Text style={{ color: '#38bdf8', fontWeight: 'bold', fontSize: 13, textAlign: 'center' }}>
-                📍 En camino al domicilio del pasajero
+              <Text style={{ color: '#cbd5e1', fontSize: 11, fontWeight: '600' }}>
+                Móvil #{chofer.numero_movil || '14'}
               </Text>
-              <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
-                {activeTrip.destino_direccion ? `Destino: ${activeTrip.destino_direccion}. ` : ''}Al llegar y subir el pasajero, presiona el botón para iniciar el viaje al destino.
+              <Text style={{ color: (activeTrip || viajeTelefonicoActivo) ? '#f87171' : '#34d399', fontSize: 11, fontWeight: '800' }}>
+                {(activeTrip || viajeTelefonicoActivo) ? '● Ocupado (En Viaje)' : '● Libre (Automático)'}
               </Text>
-              {activeTrip.oferta_aceptada_en && !activeTrip.llegada_confirmada_en && (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 6 }}>
-                  <TouchableOpacity accessibilityRole="button" onPress={() => void confirmarLlegada()} style={{ padding: 10 }}>
-                    <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Confirmar llegada</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity accessibilityRole="button" onPress={() => { Alert.alert('Punto alternativo', '¿Acordaste con el pasajero encontrarse en este punto cercano?', [{ text: 'Volver', style: 'cancel' }, { text: 'Confirmar', onPress: () => void confirmarLlegada(true) }]); }} style={{ padding: 10 }}>
-                    <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Punto acordado</Text>
+            </View>
+          </View>
+
+          {viajeTelefonicoActivo ? (
+            <View style={{ width: '100%', alignItems: 'center' }}>
+              <View style={{
+                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                borderColor: '#f59e0b',
+                borderWidth: 1.5,
+                borderRadius: 16,
+                padding: 16,
+                width: '100%',
+                marginBottom: 14,
+                alignItems: 'center'
+              }}>
+                <Text style={{ fontSize: 26, marginBottom: 4 }}>📞</Text>
+                <Text style={{ color: '#f8fafc', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
+                  VIAJE TELEFÓNICO ASIGNADO
+                </Text>
+                <Text style={{ color: '#cbd5e1', fontSize: 12, textAlign: 'center', marginTop: 2 }}>
+                  Asignado por Operador desde la Base
+                </Text>
+
+                <View style={{
+                  backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                  borderColor: '#10b981',
+                  borderWidth: 1,
+                  borderRadius: 8,
+                  paddingVertical: 4,
+                  paddingHorizontal: 10,
+                  marginTop: 8
+                }}>
+                  <Text style={{ color: '#10b981', fontWeight: 'bold', fontSize: 12 }}>
+                    ✓ 0% Comisión (Sin retención de app)
+                  </Text>
+                </View>
+                <Text style={{ color: '#94a3b8', fontSize: 11, textAlign: 'center', marginTop: 8 }}>
+                  La aplicación no recibirá solicitudes hasta que finalices este viaje.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: '#10b981', width: '100%', shadowColor: '#10b981', shadowOpacity: 0.45, elevation: 6 }]}
+                onPress={finalizarViajeTelefonico}
+              >
+                <Text style={styles.buttonText}>✓ Finalizar Viaje y Ponerme Libre</Text>
+              </TouchableOpacity>
+            </View>
+          ) : activeTrip && activeTrip.estado !== 'en_viaje' ? (
+            <>
+              {/* Control de Comprobante / Pago Anticipado */}
+              {activeTrip.metodo_pago === 'transferencia' && (
+                <View style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                  borderWidth: 1.5,
+                  borderColor: comprobanteAprobado ? '#10b981' : (comprobanteRecibido ? '#eab308' : 'rgba(56, 189, 248, 0.4)'),
+                  padding: 14,
+                  borderRadius: 16,
+                  marginBottom: 12,
+                  gap: 10
+                }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 13 }}>
+                      💳 COMPROBANTE DE TRANSFERENCIA
+                    </Text>
+                    <View style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 10,
+                      backgroundColor: comprobanteAprobado ? 'rgba(16, 185, 129, 0.2)' : (comprobanteRecibido ? 'rgba(234, 179, 8, 0.2)' : 'rgba(56, 189, 248, 0.15)')
+                    }}>
+                      <Text style={{
+                        color: comprobanteAprobado ? '#10b981' : (comprobanteRecibido ? '#facc15' : '#38bdf8'),
+                        fontWeight: '800',
+                        fontSize: 11
+                      }}>
+                        {comprobanteAprobado ? '✓ Aprobado' : (comprobanteRecibido ? '📄 Recibido' : 'Esperando')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {comprobanteRecibido ? (
+                    <View style={{ alignItems: 'center', gap: 10 }}>
+                      <TouchableOpacity
+                        style={{ width: '100%', alignItems: 'center' }}
+                        onPress={() => setModalVerComprobante(true)}
+                      >
+                        <Image
+                          source={{ uri: comprobanteRecibido }}
+                          style={{ width: '100%', height: 110, borderRadius: 10, resizeMode: 'cover' }}
+                        />
+                        <Text style={{ color: '#38bdf8', fontSize: 12, fontWeight: '700', marginTop: 4 }}>
+                          🔍 Toca para ampliar comprobante
+                        </Text>
+                      </TouchableOpacity>
+
+                      {comprobanteAprobado ? (
+                        <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: 10, borderRadius: 10, width: '100%' }}>
+                          <Text style={{ color: '#34d399', fontWeight: '800', textAlign: 'center', fontSize: 13 }}>
+                            ✓ Pago Verificado con Éxito
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={{ flexDirection: 'row', gap: 8, width: '100%' }}>
+                          <TouchableOpacity
+                            style={{ flex: 1, backgroundColor: 'rgba(239, 68, 68, 0.2)', borderWidth: 1, borderColor: '#ef4444', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
+                            onPress={() => responderComprobante('rechazado')}
+                            disabled={validandoComprobante}
+                          >
+                            <Text style={{ color: '#f87171', fontWeight: '800', fontSize: 13 }}>✕ Rechazar</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={{ flex: 2, backgroundColor: '#10b981', paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
+                            onPress={() => responderComprobante('aprobado')}
+                            disabled={validandoComprobante}
+                          >
+                            {validandoComprobante ? (
+                              <ActivityIndicator color="#fff" size="small" />
+                            ) : (
+                              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>✅ Validar y Salir</Text>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+                  ) : (
+                    <View style={{ backgroundColor: 'rgba(234, 179, 8, 0.12)', padding: 10, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(234, 179, 8, 0.3)' }}>
+                      <Text style={{ color: '#facc15', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
+                        ⏳ El pasajero está realizando la transferencia y adjuntará la captura en la app...
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {activeTrip.metodo_pago === 'efectivo' && activeTrip.es_fuera_de_casilda && (
+                <View style={{
+                  backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(56, 189, 248, 0.35)',
+                  padding: 10,
+                  borderRadius: 12,
+                  marginBottom: 10
+                }}>
+                  <Text style={{ color: '#38bdf8', fontWeight: '800', fontSize: 12, textAlign: 'center' }}>
+                    💵 PAGO EN EFECTIVO (FUERA DE CASILDA)
+                  </Text>
+                  <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
+                    El pasajero confirmó su espera en el lugar y abonará en mano.
+                  </Text>
+                </View>
+              )}
+
+              {activeTrip.es_jubilado && (
+                <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.12)', padding: 14, borderRadius: 14, marginBottom: 12, borderColor: '#10b981', borderWidth: 1.5 }}>
+                  <Text style={{ color: '#10b981', fontWeight: 'bold', textAlign: 'center', marginBottom: 8, fontSize: 14 }}>
+                    🛡️ Este viaje aplica Tarifa Jubilado
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.button, { backgroundColor: confirmadoJubilado ? '#10b981' : 'transparent', borderWidth: 1.5, borderColor: '#10b981', paddingVertical: 10 }]}
+                    onPress={() => setConfirmadoJubilado(!confirmadoJubilado)}
+                  >
+                    <Text style={[styles.buttonText, { color: confirmadoJubilado ? 'white' : '#10b981', fontSize: 14 }]}>
+                      {confirmadoJubilado ? '✓ Identidad Confirmada' : 'Tocar para Confirmar DNI'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               )}
-            </View>
+              <View style={{
+                backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                borderColor: 'rgba(56, 189, 248, 0.3)',
+                borderWidth: 1,
+                borderRadius: 12,
+                padding: 10,
+                marginBottom: 10,
+                width: '100%',
+                alignItems: 'center'
+              }}>
+                <Text style={{ color: '#38bdf8', fontWeight: 'bold', fontSize: 13, textAlign: 'center' }}>
+                  📍 En camino al domicilio del pasajero
+                </Text>
+                <Text style={{ color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 2 }}>
+                  {activeTrip.destino_direccion ? `Destino: ${activeTrip.destino_direccion}. ` : ''}Al llegar y subir el pasajero, presiona el botón para iniciar el viaje al destino.
+                </Text>
+                {activeTrip.oferta_aceptada_en && !activeTrip.llegada_confirmada_en && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 6 }}>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => void confirmarLlegada()} style={{ padding: 10 }}>
+                      <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Confirmar llegada</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => { Alert.alert('Punto alternativo', '¿Acordaste con el pasajero encontrarse en este punto cercano?', [{ text: 'Volver', style: 'cancel' }, { text: 'Confirmar', onPress: () => void confirmarLlegada(true) }]); }} style={{ padding: 10 }}>
+                      <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Punto acordado</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
 
-            <TouchableOpacity 
-              style={[
-                styles.button, 
-                { 
-                  backgroundColor: (activeTrip.es_jubilado && !confirmadoJubilado) ? '#64748b' : '#10b981',
-                  shadowColor: '#10b981',
-                  shadowOpacity: 0.45,
-                  elevation: 5
-                }
-              ]}
-              onPress={empezarRecorrido}
-              disabled={activeTrip.es_jubilado && !confirmadoJubilado}
-            >
-              <Text style={styles.buttonText}>🟢 Pasajero a Bordo (Iniciar Viaje)</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={[
-                styles.button, 
-                { 
-                  backgroundColor: 'rgba(239, 68, 68, 0.16)',
-                  borderColor: 'rgba(239, 68, 68, 0.45)',
-                  borderWidth: 1.5,
-                  marginTop: 10,
-                  paddingVertical: 12
-                }
-              ]}
-              onPress={cancelarViajeActivo}
-            >
-              <Text style={[styles.buttonText, { color: '#f87171', fontSize: 14 }]}>✕ Cancelar Viaje (Volver a Libre)</Text>
-            </TouchableOpacity>
-          </>
-        ) : activeTrip && activeTrip.estado === 'en_viaje' ? (
-          <View>
-            <TouchableOpacity 
-              style={[styles.button, { backgroundColor: enEspera ? '#f59e0b' : '#3b82f6', marginBottom: 12, shadowColor: enEspera ? '#f59e0b' : '#3b82f6', shadowOpacity: 0.4, elevation: 5 }]}
-              onPress={handleToggleEspera}
-            >
-              <Text style={styles.buttonText}>
-                {enEspera ? `⏸️ Pausar Espera (${minutosEspera} min)` : `⏳ Iniciar Espera (${minutosEspera} min)`}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity 
-              style={[
-                styles.button, 
-                { 
-                  backgroundColor: '#ef4444',
-                  shadowColor: '#ef4444',
-                  shadowOpacity: 0.45,
-                  elevation: 6
-                }
-              ]}
-              onPress={handleFinishTrip}
-              disabled={activeTrip && activeTrip.requiere_cierre_manual}
-            >
-              <Text style={styles.buttonText}>
-                {activeTrip.requiere_cierre_manual ? 'Esperando al operador...' : '🏁 Finalizar Viaje (Volver a Libre)'}
-              </Text>
-            </TouchableOpacity>
-
-            {!activeTrip.requiere_cierre_manual && (
-              <TouchableOpacity 
-                style={[styles.button, { backgroundColor: 'rgba(100, 116, 139, 0.6)', borderColor: 'rgba(255,255,255,0.1)', borderWidth: 1, marginTop: 10 }]}
-                onPress={handleRequestManualClose}
+              <TouchableOpacity
+                style={[
+                  styles.button,
+                  {
+                    backgroundColor: (activeTrip.es_jubilado && !confirmadoJubilado) ? '#64748b' : '#10b981',
+                    shadowColor: '#10b981',
+                    shadowOpacity: 0.45,
+                    elevation: 5
+                  }
+                ]}
+                onPress={empezarRecorrido}
+                disabled={activeTrip.es_jubilado && !confirmadoJubilado}
               >
-                <Text style={[styles.buttonText, { fontSize: 13, color: '#cbd5e1' }]}>⚠️ Cerrar por Falla GPS (Operador)</Text>
+                <Text style={styles.buttonText}>🟢 Pasajero a Bordo (Iniciar Viaje)</Text>
               </TouchableOpacity>
-            )}
-
-            {!activeTrip.requiere_cierre_manual && (
-              <TouchableOpacity 
-                style={[styles.button, { backgroundColor: 'rgba(239, 68, 68, 0.14)', borderColor: 'rgba(239, 68, 68, 0.4)', borderWidth: 1, marginTop: 8, paddingVertical: 11 }]}
+              <TouchableOpacity
+                style={[
+                  styles.button,
+                  {
+                    backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                    borderColor: 'rgba(239, 68, 68, 0.45)',
+                    borderWidth: 1.5,
+                    marginTop: 10,
+                    paddingVertical: 12
+                  }
+                ]}
                 onPress={cancelarViajeActivo}
               >
-                <Text style={[styles.buttonText, { fontSize: 13, color: '#f87171' }]}>✕ Cancelar Viaje</Text>
+                <Text style={[styles.buttonText, { color: '#f87171', fontSize: 14 }]}>✕ Cancelar Viaje (Volver a Libre)</Text>
               </TouchableOpacity>
-            )}
-          </View>
-        ) : (
-          <View style={{
-            backgroundColor: 'rgba(16, 185, 129, 0.1)',
-            borderColor: 'rgba(16, 185, 129, 0.35)',
-            borderWidth: 1.5,
-            borderRadius: 16,
-            paddingVertical: 14,
-            paddingHorizontal: 16,
-            alignItems: 'center'
-          }}>
-            <Text style={{ color: '#34d399', fontWeight: '900', fontSize: 14, letterSpacing: 0.3, textAlign: 'center' }}>
-              🟢 MÓVIL LIBRE • RECEPCIÓN AUTOMÁTICA ACTIVA
-            </Text>
-            <Text style={{ color: '#94a3b8', fontSize: 12, textAlign: 'center', marginTop: 4, lineHeight: 17 }}>
-              Pasarás a Ocupado automáticamente al aceptar un viaje o recibir uno de la Base, y volverás a Libre al finalizarlo o cancelarlo.
-            </Text>
-          </View>
-        )}
+            </>
+          ) : activeTrip && activeTrip.estado === 'en_viaje' ? (
+            <View>
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: enEspera ? '#f59e0b' : '#3b82f6', marginBottom: 12, shadowColor: enEspera ? '#f59e0b' : '#3b82f6', shadowOpacity: 0.4, elevation: 5 }]}
+                onPress={handleToggleEspera}
+              >
+                <Text style={styles.buttonText}>
+                  {enEspera ? `⏸️ Pausar Espera (${minutosEspera} min)` : `⏳ Iniciar Espera (${minutosEspera} min)`}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.button,
+                  {
+                    backgroundColor: '#ef4444',
+                    shadowColor: '#ef4444',
+                    shadowOpacity: 0.45,
+                    elevation: 6
+                  }
+                ]}
+                onPress={handleFinishTrip}
+                disabled={activeTrip && activeTrip.requiere_cierre_manual}
+              >
+                <Text style={styles.buttonText}>
+                  {activeTrip.requiere_cierre_manual ? 'Esperando al operador...' : '🏁 Finalizar Viaje (Volver a Libre)'}
+                </Text>
+              </TouchableOpacity>
+
+              {!activeTrip.requiere_cierre_manual && (
+                <TouchableOpacity
+                  style={[styles.button, { backgroundColor: 'rgba(100, 116, 139, 0.6)', borderColor: 'rgba(255,255,255,0.1)', borderWidth: 1, marginTop: 10 }]}
+                  onPress={handleRequestManualClose}
+                >
+                  <Text style={[styles.buttonText, { fontSize: 13, color: '#cbd5e1' }]}>⚠️ Cerrar por Falla GPS (Operador)</Text>
+                </TouchableOpacity>
+              )}
+
+              {!activeTrip.requiere_cierre_manual && (
+                <TouchableOpacity
+                  style={[styles.button, { backgroundColor: 'rgba(239, 68, 68, 0.14)', borderColor: 'rgba(239, 68, 68, 0.4)', borderWidth: 1, marginTop: 8, paddingVertical: 11 }]}
+                  onPress={cancelarViajeActivo}
+                >
+                  <Text style={[styles.buttonText, { fontSize: 13, color: '#f87171' }]}>✕ Cancelar Viaje</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : (
+            <View style={{
+              backgroundColor: 'rgba(16, 185, 129, 0.1)',
+              borderColor: 'rgba(16, 185, 129, 0.35)',
+              borderWidth: 1.5,
+              borderRadius: 16,
+              paddingVertical: 14,
+              paddingHorizontal: 16,
+              alignItems: 'center'
+            }}>
+              <Text style={{ color: '#34d399', fontWeight: '900', fontSize: 14, letterSpacing: 0.3, textAlign: 'center' }}>
+                🟢 MÓVIL LIBRE • RECEPCIÓN AUTOMÁTICA ACTIVA
+              </Text>
+              <Text style={{ color: '#94a3b8', fontSize: 12, textAlign: 'center', marginTop: 4, lineHeight: 17 }}>
+                Pasarás a Ocupado automáticamente al aceptar un viaje o recibir uno de la Base, y volverás a Libre al finalizarlo o cancelarlo.
+              </Text>
+            </View>
+          )}
+        </ScrollView>
       </View>
 
       {/* Modal para ver Comprobante en Grande */}
@@ -1735,6 +1748,26 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontSize: 13,
     letterSpacing: 0.4,
+  },
+  openPanel: {
+    position: 'absolute',
+    right: 12,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    justifyContent: 'center',
+    zIndex: 26,
+    elevation: 16,
+  },
+  closePanel: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 18,
+  },
+  panelButtonText: {
+    color: '#f8fafc',
+    fontWeight: '700',
   },
   bottomCard: {
     position: 'absolute',
