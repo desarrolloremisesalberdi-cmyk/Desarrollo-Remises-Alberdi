@@ -155,7 +155,7 @@ installOperationalAccess(app, { db, sessions });
 require('./advertisements').installAdvertisements(app, db, validId);
 
 const { resolve: resolvePath } = require('node:path');
-const { createPrivateAttachments, localAttachmentStore, documentFields } = require('./private-attachments');
+const { createPrivateAttachments, localAttachmentStore, documentFields, decodeImage } = require('./private-attachments');
 const attachments = createPrivateAttachments({
   db,
   store: mode === 'test' && localAttachmentStore(resolvePath(__dirname, '../.env.pg-local/private-attachments')),
@@ -251,8 +251,9 @@ app.post('/api/users/register', async (req, res) => {
     const saltRounds = 10;
     const hashedPassword = await bcrypt.hash(clave, saltRounds);
 
-    // 3. Guardar base64 directamente en PostgreSQL (bypass Supabase Storage)
-    const dni_foto_url = await attachments.save(foto_base64);
+    // 3. Conservar el formato histórico y guardar la foto junto con el alta.
+    const dni_foto_url = foto_base64 == null || foto_base64 === '' ? null : foto_base64;
+    if (dni_foto_url !== null) decodeImage(dni_foto_url);
 
     // 4. Guardar en Base de Datos
     const newUser = await db.query(
