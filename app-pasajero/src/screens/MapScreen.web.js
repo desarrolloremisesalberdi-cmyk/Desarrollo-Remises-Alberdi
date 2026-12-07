@@ -823,7 +823,9 @@ export default function MapScreen({ route, navigation }) {
       <View style={[styles.mapPlaceholder, { backgroundColor: theme.cardBg }]}>
         {routeView?.ruta?.coordinates?.length > 1 ? <RoutePreview coordinates={routeView?.ruta.coordinates} simulated={routeView?.ruta.simulated} /> : (<iframe 
           title="Mapa de Casilda"
-          src={`https://www.google.com/maps/embed/v1/view?key=${GOOGLE_MAPS_API_KEY}&center=${coordsOrigen ? `${coordsOrigen.lat},${coordsOrigen.lng}` : '-33.044167,-61.168056'}&zoom=${coordsOrigen ? '16' : '14'}&maptype=roadmap`}
+          src={GOOGLE_MAPS_API_KEY
+            ? `https://www.google.com/maps/embed/v1/view?key=${GOOGLE_MAPS_API_KEY}&center=${coordsOrigen ? `${coordsOrigen.lat},${coordsOrigen.lng}` : '-33.044167,-61.168056'}&zoom=${coordsOrigen ? '16' : '14'}&maptype=roadmap`
+            : `https://maps.google.com/maps?q=${coordsOrigen ? `${coordsOrigen.lat},${coordsOrigen.lng}` : '-33.044167,-61.168056'}&z=${coordsOrigen ? '16' : '14'}&output=embed`}
           style={{ width: '100%', height: '100%', border: 0 }}
         />)}
         <TouchableOpacity accessibilityRole="button" onPress={() => {

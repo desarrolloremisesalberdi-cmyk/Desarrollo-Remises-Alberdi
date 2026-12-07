@@ -32,7 +32,9 @@ module.exports = ({ config }) => {
     config = { ...config, android: { ...config.android, googleServicesFile: firebasePath } };
   }
   const androidKey = process.env.ALBERDI_GOOGLE_MAPS_ANDROID_API_KEY;
-  if (mode === 'production' && (!androidKey || androidKey === 'replace-me')) {
+  const webExport = process.argv[2] === 'export' &&
+    process.argv.slice(3).some((arg, index, args) => ['--platform', '-p'].includes(arg) && args[index + 1] === 'web');
+  if (mode === 'production' && !webExport && (!androidKey || androidKey === 'replace-me')) {
     throw new Error('Configurá la clave de Maps SDK Android para la compilación de producción');
   }
   const mapsKey = androidKey === 'replace-me' ? '' : androidKey;

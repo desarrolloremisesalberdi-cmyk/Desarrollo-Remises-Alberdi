@@ -863,13 +863,14 @@ export default function MainScreen({ route, navigation }) {
 
   const mapEmbedUrl = useMemo(() => {
     const apiKey = GOOGLE_MAPS_API_KEY || '';
-    if (activeTrip && guidedRoute) {
+    if (apiKey && activeTrip && guidedRoute) {
       const oLat = guidedRoute.origenLat || mapCenter?.latitude || -33.044167;
       const oLng = guidedRoute.origenLng || mapCenter?.longitude || -61.168056;
       return `https://www.google.com/maps/embed/v1/directions?key=${apiKey}&origin=${oLat},${oLng}&destination=${guidedRoute.destinoLat},${guidedRoute.destinoLng}&mode=driving`;
     }
     const cLat = mapCenter?.latitude || -33.044167;
     const cLng = mapCenter?.longitude || -61.168056;
+    if (!apiKey) return `https://maps.google.com/maps?q=${cLat},${cLng}&z=16&output=embed`;
     return `https://www.google.com/maps/embed/v1/view?key=${apiKey}&center=${cLat},${cLng}&zoom=16&maptype=roadmap`;
   }, [
     Boolean(activeTrip),
