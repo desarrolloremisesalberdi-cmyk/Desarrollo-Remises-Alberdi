@@ -3,70 +3,6 @@ import { API_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Settings, Save } from 'lucide-react';
 
-function OwnerLinks() {
-  const endpoint = API_URL + '/api/seguridad/enlaces-operador';
-  const [links, setLinks] = useState(null);
-  const [created, setCreated] = useState({});
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    apiFetch(endpoint, { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => { if (data?.puedeCrear) setLinks(data.enlaces); })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [endpoint]);
-
-  async function changeLink(id) {
-    if (id && !window.confirm('¿Revocar este enlace y cerrar las sesiones que abrió?')) return;
-    setBusy(true);
-    setMessage('');
-    try {
-      const response = await apiFetch(id ? endpoint + '/' + id : endpoint, { method: id ? 'DELETE' : 'POST' });
-      if (!response.ok) throw new Error('Operación no disponible');
-      if (id) {
-        setLinks(items => items.filter(link => link.id !== id));
-        setCreated(items => Object.fromEntries(Object.entries(items).filter(([key]) => key !== id)));
-        setMessage('Enlace revocado.');
-      } else {
-        const link = await response.json();
-        setLinks(items => [...items, { id: link.id }]);
-        setCreated(items => ({ ...items, [link.id]: link.token }));
-        setMessage('Enlace creado. Copialo antes de salir de esta pantalla.');
-      }
-    } catch {
-      setMessage('No se pudo completar la operación. Revisá los enlaces activos antes de reintentar.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function copyLink(id) {
-    try {
-      await navigator.clipboard.writeText(window.location.origin + '/#acceso-operador=' + created[id]);
-      setMessage('Enlace copiado al portapapeles.');
-    } catch {
-      setMessage('No se pudo copiar el enlace. Verificá el permiso del portapapeles.');
-    }
-  }
-
-  if (!links) return null;
-  return <section aria-label="Enlaces privados del operador">
-    <h2>Enlaces privados del operador</h2>
-    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => changeLink()}>Crear enlace privado</button>
-    <ul>
-      {links.map(({ id }) => <li key={id}>
-        <span>Enlace {id.slice(0, 12)}</span>{' '}
-        {created[id] && <button type="button" onClick={() => copyLink(id)}>Copiar enlace</button>}{' '}
-        <button type="button" disabled={busy} onClick={() => changeLink(id)}>Revocar</button>
-      </li>)}
-    </ul>
-    {message && <p role="status">{message}</p>}
-  </section>;
-}
-
 export default function Configuration() {
   const [coverage, setCoverage] = useState(null);
   const [coverageMessage, setCoverageMessage] = useState('');
@@ -347,7 +283,6 @@ export default function Configuration() {
         </form>
       </div>
 
-      <OwnerLinks />
     </main>
   );
 }
