@@ -466,6 +466,7 @@ function Layout({ children }) {
 }
 
 let operatorEnrollment;
+const operatorAccessTimeout = 20_000;
 
 function enrollOperatorBrowser() {
   const invitation = /^#autorizar-operador=([A-Za-z0-9_-]{43})$/.exec(window.location.hash)?.[1];
@@ -474,6 +475,9 @@ function enrollOperatorBrowser() {
     operatorEnrollment = apiFetch(API_URL + '/api/seguridad/autorizar-navegador-operador', {
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ invitacion: invitation }),
+      signal: AbortSignal.timeout(operatorAccessTimeout),
+    }).finally(() => {
+      operatorEnrollment = undefined;
     });
   }
   return operatorEnrollment;
@@ -481,31 +485,103 @@ function enrollOperatorBrowser() {
 
 function OperatorAccess({ children }) {
   const [ready, setReady] = useState(Boolean(sessionToken()) && !window.location.hash.startsWith('#autorizar-operador='));
-  const [checking, setChecking] = useState(!ready);
-  useEffect(() => onSessionLost(() => setReady(false)), []);
+  const [accessStatus, setAccessStatus] = useState(ready ? 'ready' : 'checking');
+  const [loginPending, setLoginPending] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  useEffect(() => onSessionLost(() => {
+    setReady(false);
+    setAccessStatus('unauthorized');
+  }), []);
   useEffect(() => {
-    if (!checking) return;
+    if (accessStatus !== 'checking') return;
     const attempt = new AbortController();
+    let active = true;
     (async () => {
       const enrollment = enrollOperatorBrowser();
-      if (enrollment && !(await enrollment).ok) return;
-      if (attempt.signal.aborted) return;
+      if (enrollment) {
+        const response = await enrollment;
+        if (!active) return;
+        if (response.status === 401) return setAccessStatus('unauthorized');
+        if (!response.ok) throw new Error('Falló la autorización del navegador');
+      }
+      if (!active) return;
       const response = await apiFetch(API_URL + '/api/seguridad/navegador-operador', {
-        method: 'POST', credentials: 'include', signal: attempt.signal,
+        method: 'POST', credentials: 'include',
+        signal: AbortSignal.any([attempt.signal, AbortSignal.timeout(operatorAccessTimeout)]),
       });
-      if (!response.ok) return;
+      if (!active) return;
+      if (response.status === 401) return setAccessStatus('unauthorized');
+      if (!response.ok) throw new Error('Falló la comprobación de acceso');
       const data = await response.json();
-      if (attempt.signal.aborted || !['operador', 'administrador'].includes(data.perfil?.rol)) return;
+      if (!active) return;
+      if (!['operador', 'administrador'].includes(data.perfil?.rol)) return setAccessStatus('unauthorized');
       keepSession(data.session);
       setReady(true);
-    })().catch(() => {}).finally(() => {
-      if (!attempt.signal.aborted) setChecking(false);
+      setAccessStatus('ready');
+    })().catch(() => {
+      if (active) setAccessStatus('unavailable');
     });
-    return () => attempt.abort();
-  }, [checking]);
+    return () => {
+      active = false;
+      attempt.abort();
+    };
+  }, [accessStatus]);
+
+  async function signIn(event) {
+    event.preventDefault();
+    if (loginPending) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    setLoginPending(true);
+    setLoginError('');
+    try {
+      const response = await apiFetch(API_URL + '/api/seguridad/sesion', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(operatorAccessTimeout),
+        body: JSON.stringify({
+          tipo: 'operador',
+          identificador: fields.get('usuario'),
+          clave: fields.get('clave'),
+          autorizarNavegador: true,
+        }),
+      });
+      if (response.status === 401) return setLoginError('Usuario o contraseña incorrectos.');
+      if (response.status === 429) return setLoginError('Demasiados intentos. Volvé a intentar en unos minutos.');
+      if (!response.ok) throw new Error('Ingreso no disponible');
+      const data = await response.json();
+      if (!data.session?.token || !['operador', 'administrador'].includes(data.perfil?.rol)) {
+        throw new Error('Sesión de operador no disponible');
+      }
+      keepSession(data.session);
+      setReady(true);
+      setAccessStatus('ready');
+    } catch {
+      setLoginError('No se pudo conectar con el servicio de acceso. Volvé a intentar.');
+    } finally {
+      setLoginPending(false);
+    }
+  }
+
   if (ready) return children;
-  return <main className="page-container" role="status">
-    {checking ? 'Comprobando el acceso al panel…' : 'Este navegador no está autorizado para acceder al panel.'}
+  return <main className="page-container">
+    <p role="status">
+      {accessStatus === 'checking' && 'Comprobando el acceso al panel…'}
+      {accessStatus === 'unauthorized' && 'Este navegador no está autorizado para acceder al panel.'}
+      {accessStatus === 'unavailable' && 'No se pudo comprobar el acceso al panel. Volvé a intentar en unos segundos.'}
+    </p>
+    {accessStatus === 'unavailable' && (
+      <button type="button" onClick={() => setAccessStatus('checking')}>Reintentar</button>
+    )}
+    {['unauthorized', 'unavailable'].includes(accessStatus) && (
+      <form onSubmit={signIn}>
+        <p><label>Usuario <input name="usuario" autoComplete="username" required maxLength={255} /></label></p>
+        <p><label>Contraseña <input name="clave" type="password" autoComplete="current-password" required /></label></p>
+        <button type="submit" disabled={loginPending}>{loginPending ? 'Ingresando…' : 'Entrar al panel'}</button>
+        {loginError && <p role="alert">{loginError}</p>}
+      </form>
+    )}
   </main>;
 }
 export default function App() {
