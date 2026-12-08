@@ -13,6 +13,123 @@
   --panel-bg: rgba(30, 41, 59, 0.7);
 }
 
+.operator-login {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px 16px;
+}
+
+.operator-login__card {
+  width: min(100%, 420px);
+  padding: clamp(24px, 6vw, 36px);
+  border: 1px solid var(--card-border);
+  border-radius: 24px;
+  background: #111c2e;
+  box-shadow: 0 24px 64px #050a1480;
+}
+
+.operator-login__header {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+  text-align: center;
+}
+
+.operator-login__header img {
+  border-radius: 20px;
+  object-fit: contain;
+}
+
+.operator-login__header h1 {
+  font-size: clamp(1.5rem, 5vw, 1.875rem);
+  letter-spacing: -0.025em;
+}
+
+.operator-login__form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.operator-login__form label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.operator-login__form input {
+  width: 100%;
+  min-height: 48px;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  border: 1px solid #455674;
+  border-radius: 12px;
+  background: #0a1424;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+.operator-login__form input[aria-invalid='true'] {
+  border-color: #fb7185;
+}
+
+.operator-login__card :focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 3px;
+}
+
+.operator-login__error {
+  padding: 12px;
+  border: 1px solid #fb718566;
+  border-radius: 10px;
+  background: #5d263440;
+  color: #fecdd3;
+  font-size: 0.875rem;
+}
+
+.operator-login__submit {
+  min-height: 48px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: #2563eb;
+  color: white;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.operator-login__submit:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.operator-login__submit:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.operator-login__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  color: #cbd5e1;
+  font-size: 0.875rem;
+}
+
+.operator-login__notice button {
+  border: 0;
+  background: transparent;
+  color: #93c5fd;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;

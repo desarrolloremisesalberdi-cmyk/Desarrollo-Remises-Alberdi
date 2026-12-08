@@ -467,6 +467,7 @@ function Layout({ children }) {
 
 let operatorEnrollment;
 const operatorAccessTimeout = 20_000;
+const invalidOperatorCredentials = 'Usuario o contraseña incorrectos.';
 
 function enrollOperatorBrowser() {
   const invitation = /^#autorizar-operador=([A-Za-z0-9_-]{43})$/.exec(window.location.hash)?.[1];
@@ -547,7 +548,7 @@ function OperatorAccess({ children }) {
           autorizarNavegador: true,
         }),
       });
-      if (response.status === 401) return setLoginError('Usuario o contraseña incorrectos.');
+      if (response.status === 401) return setLoginError(invalidOperatorCredentials);
       if (response.status === 429) return setLoginError('Demasiados intentos. Volvé a intentar en unos minutos.');
       if (!response.ok) throw new Error('Ingreso no disponible');
       const data = await response.json();
@@ -565,23 +566,35 @@ function OperatorAccess({ children }) {
   }
 
   if (ready) return children;
-  return <main className="page-container">
-    <p role="status">
-      {accessStatus === 'checking' && 'Comprobando el acceso al panel…'}
-      {accessStatus === 'unauthorized' && 'Este navegador no está autorizado para acceder al panel.'}
-      {accessStatus === 'unavailable' && 'No se pudo comprobar el acceso al panel. Volvé a intentar en unos segundos.'}
-    </p>
-    {accessStatus === 'unavailable' && (
-      <button type="button" onClick={() => setAccessStatus('checking')}>Reintentar</button>
-    )}
-    {['unauthorized', 'unavailable'].includes(accessStatus) && (
-      <form onSubmit={signIn}>
-        <p><label>Usuario <input name="usuario" autoComplete="username" required maxLength={255} /></label></p>
-        <p><label>Contraseña <input name="clave" type="password" autoComplete="current-password" required /></label></p>
-        <button type="submit" disabled={loginPending}>{loginPending ? 'Ingresando…' : 'Entrar al panel'}</button>
-        {loginError && <p role="alert">{loginError}</p>}
-      </form>
-    )}
+  const invalidCredentials = loginError === invalidOperatorCredentials;
+  return <main className="operator-login">
+    <section className="operator-login__card" aria-labelledby="operator-login-title">
+      <header className="operator-login__header">
+        <img src="/logo-chofer.png" alt="Radio Taxis Alberdi" width="96" height="96" />
+        <h1 id="operator-login-title">Panel del operador</h1>
+      </header>
+      {accessStatus === 'checking' && <p role="status">Comprobando el acceso al panel…</p>}
+      {accessStatus === 'unavailable' && (
+        <div className="operator-login__notice">
+          <p role="status">No se pudo comprobar la sesión del navegador.</p>
+          <button type="button" onClick={() => setAccessStatus('checking')}>Reintentar</button>
+        </div>
+      )}
+      {['unauthorized', 'unavailable'].includes(accessStatus) && (
+        <form className="operator-login__form" onSubmit={signIn} onChange={() => setLoginError('')}>
+          <label htmlFor="operator-user">Usuario</label>
+          <input id="operator-user" name="usuario" autoComplete="username" autoCapitalize="none"
+            required maxLength={255} aria-invalid={invalidCredentials} aria-describedby={invalidCredentials ? 'operator-login-error' : undefined} />
+          <label htmlFor="operator-password">Contraseña</label>
+          <input id="operator-password" name="clave" type="password" autoComplete="current-password"
+            required aria-invalid={invalidCredentials} aria-describedby={invalidCredentials ? 'operator-login-error' : undefined} />
+          {loginError && <p id="operator-login-error" className="operator-login__error" role="alert">{loginError}</p>}
+          <button className="operator-login__submit" type="submit" disabled={loginPending}>
+            {loginPending ? 'Ingresando…' : 'Entrar al panel'}
+          </button>
+        </form>
+      )}
+    </section>
   </main>;
 }
 export default function App() {
