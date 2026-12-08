@@ -81,6 +81,29 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, 
     return [sessions.requireRole(...allowed), run(handler)];
   }
 
+  app.post('/api/seguridad/enlace-operador/canjear', run(async (req, res) => {
+    if (!operatorOrigin || req.get('origin') !== operatorOrigin) return res.status(403).json(missing);
+    if (!allowLogin(req.ip)) return res.status(429).json(badLogin);
+    const access = await sessions.exchangeOperatorLink(req.body?.enlace);
+    return access ? res.json(access) : res.status(401).json(badLogin);
+  }));
+
+  app.get('/api/seguridad/enlaces-operador', ...protectedRoute(['administrador'], async (req, res) => {
+    if (!operatorOrigin || req.get('origin') !== operatorOrigin) return res.status(403).json(missing);
+    res.json({ enlaces: await sessions.listOperatorLinks(req.identity.id), puedeCrear: !req.identity.ownerLink });
+  }));
+
+  app.post('/api/seguridad/enlaces-operador', ...protectedRoute(['administrador'], async (req, res) => {
+    if (!operatorOrigin || req.get('origin') !== operatorOrigin || req.identity.ownerLink) return res.status(403).json(missing);
+    res.status(201).json(await sessions.createOperatorLink(req.identity.id));
+  }));
+
+  app.delete('/api/seguridad/enlaces-operador/:id', ...protectedRoute(['administrador'], async (req, res) => {
+    if (!operatorOrigin || req.get('origin') !== operatorOrigin || req.identity.ownerLink) return res.status(403).json(missing);
+    const revoked = await sessions.revokeOperatorLink(req.identity.id, req.params.id);
+    return revoked ? res.status(204).end() : res.status(404).json(missing);
+  }));
+
   app.post('/api/seguridad/navegador-operador', run(async (req, res) => {
     if (!operatorOrigin || req.get('origin') !== operatorOrigin) return res.status(403).json({ success: false });
     const identity = await sessions.resolveBrowser(readBrowserToken(req));
@@ -113,7 +136,7 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, 
   }));
 
   app.post('/api/seguridad/sesion/cerrar', ...protectedRoute(roles, async (req, res) => {
-    if (operatorOrigin && req.get('origin') === operatorOrigin &&
+    if (!req.identity.ownerLink && operatorOrigin && req.get('origin') === operatorOrigin &&
         ['operador', 'administrador'].includes(req.identity.role)) {
       await sessions.forgetBrowser(readBrowserToken(req));
       res.clearCookie(browserCookie, cookieOptions);

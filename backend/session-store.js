@@ -3,9 +3,11 @@ const { createHash, randomBytes } = require('node:crypto');
 const lifetimeSeconds = 8 * 60 * 60;
 const trustedBrowserSeconds = 30 * 24 * 60 * 60;
 const owners = { pasajero: 'pasajero_id', chofer: 'chofer_id', operador: 'operador_id' };
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const bearerPattern = /^Bearer ([A-Za-z0-9_-]{43}(?:\.[a-f0-9]{64})?)$/i;
 
 function tokenDigest(token) {
-  return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)
+  return typeof token === 'string' && bearerPattern.test('Bearer ' + token)
     ? createHash('sha256').update(token).digest('hex') : null;
 }
 
@@ -14,17 +16,17 @@ function newToken() {
 }
 
 function browserDigest(token) {
-  return tokenDigest(token) ? createHash('sha256').update('panel-browser:' + token).digest('hex') : null;
+  return typeof token === 'string' && tokenPattern.test(token)
+    ? createHash('sha256').update('panel-browser:' + token).digest('hex') : null;
 }
 
 function bearerToken(req) {
-  return /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.get('authorization') || '')?.[1] ?? null;
+  return bearerPattern.exec(req.get('authorization') || '')?.[1] ?? null;
 }
 
 function createSessions(db, disconnect = () => {}) {
   async function enrollBrowser(invitation) {
-    const digest = tokenDigest(invitation);
-    if (!digest) return null;
+    if (typeof invitation !== 'string' || !tokenPattern.test(invitation)) return null;
     const token = newToken();
     const { rows } = await db.query(
       `UPDATE sesiones s SET token_digest = $2, vence_en = now() + make_interval(secs => $3)
@@ -47,7 +49,55 @@ function createSessions(db, disconnect = () => {}) {
   }
 
   async function resolve(token) {
-    return resolveDigest(tokenDigest(token));
+    return resolveDigest(tokenDigest(token), typeof token === 'string' ? token.split('.')[1] : undefined);
+  }
+
+  async function createOperatorLink(operatorId) {
+    const token = newToken();
+    const id = createHash('sha256').update('panel-owner-link:' + token).digest('hex');
+    await db.query(
+      "INSERT INTO sesiones (token_digest, operador_id, vence_en) VALUES ($1, $2, 'infinity')",
+      [id, operatorId]
+    );
+    return { id, token };
+  }
+
+  async function exchangeOperatorLink(secret) {
+    if (typeof secret !== 'string' || !tokenPattern.test(secret)) return null;
+    const id = createHash('sha256').update('panel-owner-link:' + secret).digest('hex');
+    const token = newToken() + '.' + id;
+    const { rows } = await db.query(
+      `WITH owner AS (
+         SELECT o.id, o.rol FROM sesiones s JOIN operadores o ON o.id = s.operador_id
+         WHERE s.token_digest = $1 AND s.vence_en = 'infinity' AND s.revocada_en IS NULL
+           AND o.activo AND o.rol = 'administrador'
+       ), issued AS (
+         INSERT INTO sesiones (token_digest, operador_id, vence_en)
+         SELECT $2, id, now() + make_interval(secs => $3) FROM owner RETURNING vence_en
+       )
+       SELECT owner.id, owner.rol, issued.vence_en AS "expiresAt" FROM owner CROSS JOIN issued`,
+      [id, tokenDigest(token), lifetimeSeconds]
+    );
+    const row = rows[0];
+    return row ? { session: { token, expiresAt: row.expiresAt }, perfil: { id: row.id, rol: row.rol } } : null;
+  }
+
+  async function listOperatorLinks(operatorId) {
+    const { rows } = await db.query(
+      "SELECT token_digest AS id FROM sesiones WHERE operador_id = $1 AND vence_en = 'infinity' AND revocada_en IS NULL ORDER BY token_digest",
+      [operatorId]
+    );
+    return rows;
+  }
+
+  async function revokeOperatorLink(operatorId, id) {
+    if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) return false;
+    const { rowCount } = await db.query(
+      "UPDATE sesiones SET revocada_en = now() WHERE operador_id = $1 AND token_digest = $2 AND vence_en = 'infinity' AND revocada_en IS NULL",
+      [operatorId, id]
+    );
+    if (rowCount) disconnect(id);
+    return Boolean(rowCount);
   }
 
   async function trustBrowser(operatorId) {
@@ -64,7 +114,7 @@ function createSessions(db, disconnect = () => {}) {
     if (digest) await db.query('UPDATE sesiones SET revocada_en = now() WHERE token_digest = $1 AND revocada_en IS NULL', [digest]);
   }
 
-  async function resolveDigest(digest) {
+  async function resolveDigest(digest, ownerLink = null) {
     if (!digest) return null;
     const result = await db.query(
       `SELECT coalesce(to_jsonb(s.pasajero_id), to_jsonb(s.chofer_id), to_jsonb(s.operador_id)) AS id,
@@ -74,12 +124,17 @@ function createSessions(db, disconnect = () => {}) {
        FROM sesiones s
        LEFT JOIN choferes c ON c.id = s.chofer_id
        LEFT JOIN operadores o ON o.id = s.operador_id
-       WHERE s.token_digest = $1 AND s.revocada_en IS NULL AND s.vence_en > now()
+       WHERE s.token_digest = $1 AND s.revocada_en IS NULL AND s.vence_en > now() AND isfinite(s.vence_en)
          AND (s.chofer_id IS NULL OR c.suspendido IS NOT TRUE)
-         AND (s.operador_id IS NULL OR o.activo IS TRUE)`,
-      [digest]
+         AND (s.operador_id IS NULL OR o.activo IS TRUE)
+         AND ($2::text IS NULL OR (o.rol = 'administrador' AND EXISTS (
+           SELECT 1 FROM sesiones parent WHERE parent.token_digest = $2 AND parent.operador_id = s.operador_id
+             AND parent.vence_en = 'infinity' AND parent.revocada_en IS NULL
+         )))`,
+      [digest, ownerLink]
     );
-    return result.rows[0] || null;
+    const session = result.rows[0];
+    return session && ownerLink ? { ...session, ownerLink } : session || null;
   }
 
   async function revoke(token) {
@@ -132,6 +187,13 @@ function createSessions(db, disconnect = () => {}) {
         return done(new Error('Sesión no válida'));
       });
       await socket.join('sesion:' + tokenDigest(token));
+      if (session.ownerLink) {
+        await socket.join('sesion:' + session.ownerLink);
+        if (!await resolve(token)) {
+          socket.disconnect(true);
+          return next(new Error('Sesión no válida'));
+        }
+      }
       return next();
     } catch {
       return next(new Error('Sesión no válida'));
@@ -139,6 +201,7 @@ function createSessions(db, disconnect = () => {}) {
   }
 
   return { issue, resolve, resolveDigest, trustBrowser, forgetBrowser, enrollBrowser,
+    createOperatorLink, exchangeOperatorLink, listOperatorLinks, revokeOperatorLink,
     resolveBrowser: token => resolveDigest(browserDigest(token)),
     revoke, revokeOwner, requireRole, authenticateSocket };
 }

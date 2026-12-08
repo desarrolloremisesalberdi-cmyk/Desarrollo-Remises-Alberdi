@@ -467,6 +467,27 @@ function Layout({ children }) {
 
 let operatorEnrollment;
 const operatorAccessTimeout = 20_000;
+const ownerLinkMarker = '#acceso-operador=';
+let ownerLinkSecret;
+let ownerLinkRequest;
+
+function exchangeOwnerLink() {
+  if (window.location.hash.startsWith(ownerLinkMarker)) {
+    ownerLinkSecret = window.location.hash.slice(ownerLinkMarker.length);
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  }
+  if (!ownerLinkSecret) return null;
+  ownerLinkRequest ??= fetch(API_URL + '/api/seguridad/enlace-operador/canjear', {
+    method: 'POST', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enlace: ownerLinkSecret }),
+    signal: AbortSignal.timeout(operatorAccessTimeout),
+  }).then(async response => ({
+    status: response.status,
+    data: response.ok ? await response.json() : null,
+  })).finally(() => { ownerLinkRequest = undefined; });
+  return ownerLinkRequest;
+}
 
 function enrollOperatorBrowser() {
   const invitation = /^#autorizar-operador=([A-Za-z0-9_-]{43})$/.exec(window.location.hash)?.[1];
@@ -484,10 +505,18 @@ function enrollOperatorBrowser() {
 }
 
 function OperatorAccess({ children }) {
-  const [ready, setReady] = useState(Boolean(sessionToken()) && !window.location.hash.startsWith('#autorizar-operador='));
+  const [ownerLink] = useState(() => window.location.hash.startsWith(ownerLinkMarker));
+  const [ready, setReady] = useState(Boolean(sessionToken()) && !ownerLink && !window.location.hash.startsWith('#autorizar-operador='));
   const [accessStatus, setAccessStatus] = useState(ready ? 'ready' : 'checking');
   const [loginPending, setLoginPending] = useState(false);
   const [loginError, setLoginError] = useState('');
+  useEffect(() => {
+    const reopen = () => {
+      if (window.location.hash.startsWith(ownerLinkMarker)) window.location.reload();
+    };
+    window.addEventListener('hashchange', reopen);
+    return () => window.removeEventListener('hashchange', reopen);
+  }, []);
   useEffect(() => onSessionLost(() => {
     setReady(false);
     setAccessStatus('unauthorized');
@@ -497,6 +526,21 @@ function OperatorAccess({ children }) {
     const attempt = new AbortController();
     let active = true;
     (async () => {
+      if (ownerLink) {
+        const request = exchangeOwnerLink();
+        if (!request) return setAccessStatus('unauthorized');
+        const { status, data } = await request;
+        if (!active) return;
+        if (status === 401) {
+          ownerLinkSecret = undefined;
+          return setAccessStatus('unauthorized');
+        }
+        if (!data?.session?.token || data.perfil?.rol !== 'administrador') throw new Error('Acceso no disponible');
+        ownerLinkSecret = undefined;
+        keepSession(data.session);
+        setReady(true);
+        return setAccessStatus('ready');
+      }
       const enrollment = enrollOperatorBrowser();
       if (enrollment) {
         const response = await enrollment;
@@ -525,7 +569,7 @@ function OperatorAccess({ children }) {
       active = false;
       attempt.abort();
     };
-  }, [accessStatus]);
+  }, [accessStatus, ownerLink]);
 
   async function signIn(event) {
     event.preventDefault();
@@ -568,13 +612,15 @@ function OperatorAccess({ children }) {
   return <main className="page-container">
     <p role="status">
       {accessStatus === 'checking' && 'Comprobando el acceso al panel…'}
-      {accessStatus === 'unauthorized' && 'Este navegador no está autorizado para acceder al panel.'}
+      {accessStatus === 'unauthorized' && (ownerLink
+        ? 'El acceso ya no está disponible. Abrí tu enlace guardado para volver a entrar.'
+        : 'Este navegador no está autorizado para acceder al panel.')}
       {accessStatus === 'unavailable' && 'No se pudo comprobar el acceso al panel. Volvé a intentar en unos segundos.'}
     </p>
     {accessStatus === 'unavailable' && (
       <button type="button" onClick={() => setAccessStatus('checking')}>Reintentar</button>
     )}
-    {['unauthorized', 'unavailable'].includes(accessStatus) && (
+    {!ownerLink && ['unauthorized', 'unavailable'].includes(accessStatus) && (
       <form onSubmit={signIn}>
         <p><label>Usuario <input name="usuario" autoComplete="username" required maxLength={255} /></label></p>
         <p><label>Contraseña <input name="clave" type="password" autoComplete="current-password" required /></label></p>
