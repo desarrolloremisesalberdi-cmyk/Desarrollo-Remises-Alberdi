@@ -251,7 +251,7 @@ app.post('/api/users/register', async (req, res) => {
     const saltRounds = 10;
     const hashedPassword = await bcrypt.hash(clave, saltRounds);
 
-    // 3. Conservar el formato histórico y guardar la foto junto con el alta.
+    // Conservar el formato histórico y guardar la foto junto con el alta.
     const dni_foto_url = foto_base64 == null || foto_base64 === '' ? null : foto_base64;
     if (dni_foto_url !== null) decodeImage(dni_foto_url);
 

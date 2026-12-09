@@ -4,30 +4,6 @@ import React, { useState, useEffect } from 'react';
 import { Settings, Save } from 'lucide-react';
 
 export default function Configuration() {
-  const [coverage, setCoverage] = useState(null);
-  const [coverageMessage, setCoverageMessage] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    apiFetch(API_URL + '/api/cobertura', { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => { if (data?.cobertura && !controller.signal.aborted) setCoverage(data.cobertura); })
-      .catch(() => {});
-    return () => controller.abort();
-  }, []);
-  async function saveCoverage(event) {
-    event.preventDefault();
-    setCoverageMessage('');
-    try {
-      const values = Object.fromEntries(['lat', 'lng', 'radiusKm'].map(key => [key, Number(coverage[key])]));
-      const response = await apiFetch(API_URL + '/api/cobertura', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values),
-      });
-      const result = await response.json();
-      setCoverageMessage(response.ok ? 'Cobertura guardada.' : result.error || 'No se pudo guardar la cobertura.');
-    } catch {
-      setCoverageMessage('No se pudo contactar al servidor.');
-    }
-  }
   const [tarifas, setTarifas] = useState({
     bajada_bandera_diurna: '',
     precio_100m_diurna: '',
@@ -171,20 +147,6 @@ export default function Configuration() {
       <header>
         <h1><Settings size={28} style={{ marginRight: 10, verticalAlign: 'middle' }} /> Configuración del Sistema</h1>
       </header>
-      {coverage && (
-        <form onSubmit={saveCoverage} className="card">
-          <h2>Cobertura del servicio</h2>
-          {Object.entries({ lat: 'Latitud', lng: 'Longitud', radiusKm: 'Radio geográfico en km' }).map(([key, label]) => (
-            <label key={key}>{label}
-              <input type="number" step="any" required disabled={!coverage.editable} value={coverage[key]}
-                onChange={event => setCoverage(previous => ({ ...previous, [key]: event.target.value }))} />
-            </label>
-          ))}
-          {coverage.editable && <button type="submit" className="btn">Guardar cobertura</button>}
-          {coverageMessage && <p role="status">{coverageMessage}</p>}
-        </form>
-      )}
-
       <form onSubmit={handleSave} className="finance-summary" style={{ display: 'block', maxWidth: '800px', background: '#1f2937', padding: '20px', borderRadius: '12px' }}>
         <h2 style={{ marginBottom: '20px', borderBottom: '1px solid #374151', paddingBottom: '10px' }}>Modificar Tarifas</h2>
         

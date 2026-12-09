@@ -1,3 +1,4 @@
+import OpenStreetMapAttribution from '../OpenStreetMapAttribution';
 import AdvertisementBanner from '../AdvertisementBanner';
 import { RoutePreview } from '../RoutePreview';
 import { useTripQuote } from '../use-trip-quote';
@@ -6,7 +7,7 @@ import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, sessionHead
 import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
 import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
 import React, { useState, useEffect } from 'react';
-import { Linking, View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
+import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import { io } from 'socket.io-client';
 
@@ -994,6 +995,7 @@ export default function MapScreen({ route, navigation }) {
                 <View style={{ flex: 1 }}>
                   <View style={{ zIndex: 20, marginBottom: 10 }}>
                     <GooglePlacesAutocomplete
+                      ListFooterComponent={<OpenStreetMapAttribution />}
                       ref={origenRef}
                       placeholder="¿Dónde te buscamos?"
                       fetchDetails={true}
@@ -1025,19 +1027,24 @@ export default function MapScreen({ route, navigation }) {
                       styles={googlePlacesStyles}
                         enablePoweredByContainer={false}
                     />
-                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
 
                   <View style={{ zIndex: 10 }}>
                     <GooglePlacesAutocomplete
+                      ListFooterComponent={<OpenStreetMapAttribution />}
                       ref={destinoRef}
                       placeholder="¿A dónde vas?"
                       fetchDetails={true}
                       textInputProps={{
-                        onChangeText: (text) => setDestinoTexto(text),
+                        onChangeText: (text) => {
+                          if (text === destinoTexto) return;
+                          setDestinoTexto(text);
+                          setCoordsDestino(null);
+                        },
                         placeholderTextColor: '#64748b'
                       }}
                       onPress={(data, details = null) => {
+                        if (!details?.geometry?.location) return;
                         setDestinoTexto(data.description);
                         setCoordsDestino({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                       }}
@@ -1057,7 +1064,6 @@ export default function MapScreen({ route, navigation }) {
                       styles={googlePlacesStyles}
                         enablePoweredByContainer={false}
                     />
-                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
                 </View>
               </View>
@@ -1338,6 +1344,7 @@ export default function MapScreen({ route, navigation }) {
                     <View style={{ zIndex: 30, marginBottom: 10 }}>
                       <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>Punto de partida (simulación):</Text>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         placeholder="Origen de simulación"
                         fetchDetails={true}
                         onPress={(data, details = null) => {
@@ -1348,12 +1355,12 @@ export default function MapScreen({ route, navigation }) {
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                         enablePoweredByContainer={false}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
 
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
                       <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>Destino (simulación):</Text>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         placeholder="Destino de simulación"
                         fetchDetails={true}
                         onPress={(data, details = null) => {
@@ -1364,7 +1371,6 @@ export default function MapScreen({ route, navigation }) {
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                         enablePoweredByContainer={false}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
                     
                     {(!coordsOrigenSim && !coordsOrigen) || (!coordsDestinoSim && !coordsDestino) ? (

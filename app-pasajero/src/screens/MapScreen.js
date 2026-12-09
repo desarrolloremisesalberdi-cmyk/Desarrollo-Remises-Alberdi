@@ -1,3 +1,5 @@
+import OpenStreetMapAttribution from '../OpenStreetMapAttribution';
+import { estimateCasildaAddress } from '../casilda-address';
 import AdvertisementBanner from '../AdvertisementBanner';
 import { useTripQuote } from '../use-trip-quote';
 import { useNativeNotifications } from '../native-notifications';
@@ -5,7 +7,7 @@ import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, apiFetch, onSessionLost, sessionHeaders, sessionToken } from '../session';
 import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
 import { API_URL } from '../config';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Image, TextInput, ActivityIndicator, Vibration, Alert, Modal, ScrollView, Linking, Keyboard, Platform } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
@@ -100,6 +102,13 @@ export default function MapScreen({ route, navigation }) {
 
   const [origenTexto, setOrigenTexto] = useState('');
   const [destinoTexto, setDestinoTexto] = useState('');
+  const destinosLocales = useMemo(() => {
+    const estimate = estimateCasildaAddress(destinoTexto, true);
+    return estimate ? [{
+      description: estimate.formattedAddress,
+      geometry: { location: { lat: estimate.lat, lng: estimate.lng } },
+    }] : [];
+  }, [destinoTexto]);
 
   // Calificación del chofer con 5 estrellas
   const [modalCalificacion, setModalCalificacion] = useState(false);
@@ -195,7 +204,7 @@ export default function MapScreen({ route, navigation }) {
 
   const placesRequest = { url: MAPS_LOOKUP_URL, useOnPlatform: 'all', headers: sessionHeaders() };
 
-  const resolverGeocodificacion = async (direccion) => {
+  const resolverGeocodificacion = async (direccion, fallbackLocal = false) => {
     if (!direccion || !direccion.trim()) return null;
     const query = direccion.trim();
     try {
@@ -215,7 +224,7 @@ export default function MapScreen({ route, navigation }) {
     } catch (e) {
       console.warn('Error resolviendo geocodificación:', e);
     }
-    return null;
+    return fallbackLocal ? estimateCasildaAddress(query) : null;
   };
 
   const obtenerUbicacionActual = async () => {
@@ -357,7 +366,7 @@ export default function MapScreen({ route, navigation }) {
     // Si escribió el destino (ej: "Roca 1555") pero no seleccionó de la lista desplegable
     if (!cDestino && destinoTexto && destinoTexto.trim().length > 0) {
       setSolicitando(true);
-      const geoDestino = await resolverGeocodificacion(destinoTexto.trim());
+      const geoDestino = await resolverGeocodificacion(destinoTexto.trim(), true);
       setSolicitando(false);
       if (geoDestino) {
         cDestino = { lat: geoDestino.lat, lng: geoDestino.lng };
@@ -1215,6 +1224,7 @@ export default function MapScreen({ route, navigation }) {
                   <View style={{ flex: 1 }}>
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         ref={origenRef}
                         placeholder="¿Dónde te buscamos?"
                         fetchDetails={true}
@@ -1273,12 +1283,15 @@ export default function MapScreen({ route, navigation }) {
                         }}
                         styles={googlePlacesStyles}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
 
                     <View style={{ zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         ref={destinoRef}
+                        minLength={3}
+                        predefinedPlaces={destinosLocales}
+                        predefinedPlacesAlwaysVisible
                         placeholder="¿A dónde vas?"
                         fetchDetails={true}
                         enablePoweredByContainer={false}
@@ -1290,13 +1303,17 @@ export default function MapScreen({ route, navigation }) {
                         debounce={300}
                         onFail={(err) => console.log('Places Destino error:', err)}
                         textInputProps={{
-                          onChangeText: (text) => setDestinoTexto(text),
+                          onChangeText: (text) => {
+                            if (text === destinoTexto) return;
+                            setDestinoTexto(text);
+                            setCoordsDestino(null);
+                          },
                           placeholderTextColor: '#64748b',
                           returnKeyType: 'search',
                           onSubmitEditing: async () => {
                             Keyboard.dismiss();
                             if (!coordsDestino && destinoTexto && destinoTexto.trim().length > 0) {
-                              const geo = await resolverGeocodificacion(destinoTexto.trim());
+                              const geo = await resolverGeocodificacion(destinoTexto.trim(), true);
                               if (geo) {
                                 setCoordsDestino({ lat: geo.lat, lng: geo.lng });
                                 setDestinoTexto(geo.formattedAddress);
@@ -1342,7 +1359,6 @@ export default function MapScreen({ route, navigation }) {
                         }}
                         styles={googlePlacesStyles}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
                   </View>
                 </View>
@@ -1885,6 +1901,7 @@ export default function MapScreen({ route, navigation }) {
                     <View style={{ zIndex: 30, marginBottom: 10 }}>
                       <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>Punto de partida (simulación):</Text>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         placeholder="Origen de simulación"
                         fetchDetails={true}
                         enablePoweredByContainer={false}
@@ -1896,12 +1913,12 @@ export default function MapScreen({ route, navigation }) {
                         query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
 
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
                       <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>Destino (simulación):</Text>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         placeholder="Destino de simulación"
                         fetchDetails={true}
                         enablePoweredByContainer={false}
@@ -1913,7 +1930,6 @@ export default function MapScreen({ route, navigation }) {
                         query={{ language: 'es', components: 'country:ar', location: CASILDA_LOCATION, radius: CASILDA_RADIUS, strictbounds: true }}
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
                     
                     {(!coordsOrigenSim && !coordsOrigen) || (!coordsDestinoSim && !coordsDestino) ? (
