@@ -1591,18 +1591,32 @@ app.get('/api/finanzas/admin', async (req, res) => {
 // Endpoint de Historial de Viajes para Chofer
 app.get('/api/finanzas/chofer/:id', async (req, res) => {
   const choferId = req.params.id;
+  const { desde, hasta } = req.query;
+  const rangeRequested = desde !== undefined || hasta !== undefined;
+  const validDay = value => {
+    if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  if (rangeRequested && (!validDay(desde) || !validDay(hasta) || desde > hasta)) {
+    return res.status(400).json({ success: false, error: 'Ingresá un período de fechas válido.' });
+  }
   try {
     const result = await db.query(`
       SELECT v.id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km,
              v.origen_direccion, to_jsonb(v)->>'destino_direccion' AS destino_direccion,
-             v.metodo_pago, v.created_at as fecha,
+             v.metodo_pago, CASE WHEN $3::date IS NULL THEN v.created_at ELSE coalesce(v.hora_fin, v.created_at) END as fecha,
              u.nombre as pasajero_nombre, u.apellido as pasajero_apellido
       FROM viajes v
       LEFT JOIN usuarios u ON v.usuario_id = u.id
       WHERE v.chofer_id = $1 AND (v.estado = 'finalizado' OR ($2 AND v.estado = 'cancelado'))
+        AND ($3::date IS NULL OR (
+          coalesce(v.hora_fin, v.created_at) >= ($3::date::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires')
+          AND coalesce(v.hora_fin, v.created_at) < (($4::date + 1)::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires')
+        ))
       ORDER BY coalesce(v.hora_fin, v.created_at) DESC, v.id DESC
-    `, [choferId, req.query.historial === '1']);
-    res.json({ success: true, viajes: result.rows });
+    `, [choferId, req.query.historial === '1', desde ?? null, hasta ?? null]);
+    res.json({ success: true, viajes: result.rows, ...(rangeRequested ? { periodo: { desde, hasta } } : {}) });
   } catch (error) {
     logBackendError('Error al obtener viajes del chofer:', error);
     res.status(500).json({ success: false, error: 'Error al obtener viajes' });
