@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { API_URL } from '../config';
 import { apiFetch } from '../session';
 
@@ -11,7 +11,16 @@ async function request(url, options) {
   return data;
 }
 
-async function locate(address) {
+const emptyAddress = { text: '', placeId: null };
+
+async function locate({ text, placeId }) {
+  if (placeId) {
+    const params = new URLSearchParams({ placeid: placeId });
+    const { result } = await request(API_URL + '/api/maps/place/details/json?' + params);
+    if (!result?.geometry?.location) throw new Error('Volvé a seleccionar la dirección sugerida.');
+    return { ...result.geometry.location, direccion: result.formatted_address };
+  }
+  const address = text.trim();
   const params = new URLSearchParams({ address });
   const { results } = await request(API_URL + '/api/maps/geocode/json?' + params);
   const exact = results?.find(item => item.formatted_address.toLowerCase() === address.toLowerCase());
@@ -20,10 +29,85 @@ async function locate(address) {
   return { ...match.geometry.location, direccion: match.formatted_address };
 }
 
+function AddressField({ label, hint, address, onChange }) {
+  const id = useId();
+  const query = address.text.trim();
+  const [focused, setFocused] = useState(false);
+  const [search, setSearch] = useState(null);
+  const [active, setActive] = useState(-1);
+  const canSearch = focused && !address.placeId && query.length >= 3;
+  const options = canSearch && search?.query === query ? search.options : [];
+  const listId = id + '-options';
+
+  useEffect(() => {
+    if (!canSearch) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ input: query });
+        const { predictions } = await request(API_URL + '/api/maps/place/autocomplete/json?' + params, { signal: controller.signal });
+        if (!controller.signal.aborted) setSearch({ query, options: predictions ?? [] });
+      } catch {
+        if (!controller.signal.aborted) setSearch({ query, options: [], failed: true });
+      }
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [canSearch, query]);
+
+  function select(option) {
+    onChange({ text: option.description, placeId: option.place_id });
+    setFocused(false);
+    setActive(-1);
+  }
+
+  function handleKey(event) {
+    if (event.key === 'Escape') {
+      setFocused(false);
+      setActive(-1);
+    } else if (options.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      const last = options.length - 1;
+      setActive(index => event.key === 'ArrowDown' ? (index >= last ? 0 : index + 1) : (index <= 0 ? last : index - 1));
+    } else if (event.key === 'Enter' && options[active]) {
+      event.preventDefault();
+      select(options[active]);
+    }
+  }
+
+  return (
+    <div className="phone-dispatch__field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} role="combobox" aria-autocomplete="list" aria-expanded={options.length > 0}
+        aria-controls={options.length ? listId : undefined}
+        aria-activedescendant={options[active] ? listId + '-' + active : undefined}
+        autoComplete="off" placeholder={hint} required maxLength={160} value={address.text}
+        onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setActive(-1); }} onKeyDown={handleKey}
+        onChange={event => {
+          setActive(-1);
+          setFocused(true);
+          onChange({ text: event.target.value, placeId: null });
+        }} />
+      {options.length > 0 && (
+        <ul className="phone-dispatch__suggestions" id={listId} role="listbox" aria-label={label}>
+          {options.map((option, index) => (
+            <li key={option.place_id} id={listId + '-' + index} role="option" aria-selected={active === index}
+              onPointerDown={event => event.preventDefault()} onClick={() => select(option)}>{option.description}</li>
+          ))}
+        </ul>
+      )}
+      {canSearch && search?.query === query && search.failed && (
+        <small role="status">Sugerencias no disponibles. Podés completar la dirección manualmente.</small>
+      )}
+    </div>
+  );
+}
+
 export default function PhoneDispatch({ drivers }) {
   const [open, setOpen] = useState(false);
   const [trips, setTrips] = useState([]);
   const [driverId, setDriverId] = useState('');
+  const [origin, setOrigin] = useState(emptyAddress);
+  const [destination, setDestination] = useState(emptyAddress);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -60,14 +144,13 @@ export default function PhoneDispatch({ drivers }) {
 
   function create(event) {
     event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
     void perform(async () => {
-      const [origen, destino] = await Promise.all([locate(fields.get('origen').trim()), locate(fields.get('destino').trim())]);
+      const [origen, destino] = await Promise.all([locate(origin), locate(destination)]);
       requestKey.current ??= crypto.randomUUID();
       const { viaje } = await post(endpoint, { origen, destino, chofer_id: driverId || null, solicitud_clave: requestKey.current });
       requestKey.current = null;
-      form.reset();
+      setOrigin(emptyAddress);
+      setDestination(emptyAddress);
       setMessage('Pedido ' + viaje.id + ' registrado.');
     });
   }
@@ -82,28 +165,29 @@ export default function PhoneDispatch({ drivers }) {
   }
 
   return (
-    <section>
+    <section className="phone-dispatch">
       <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         Pedidos telefónicos
       </button>
       {open && (
-        <>
-          <label>Móvil para asignar{' '}
-            <select value={driverId} onChange={event => setDriverId(event.target.value)}>
-              <option value="">Automático</option>
-              {drivers.filter(driver => driver.isOnline && driver.estado === 'libre').map(driver => (
-                <option key={driver.chofer_id} value={driver.chofer_id}>Móvil {driver.movil} · {driver.nombre}</option>
-              ))}
-            </select>
-          </label>
-          <form onSubmit={create}>
-            <label>Origen <input name="origen" required maxLength={160} /></label>
-            <label>Destino <input name="destino" required maxLength={160} /></label>
-            <button className="btn" disabled={busy}>Registrar y ofrecer</button>
+        <div className="phone-dispatch__panel">
+          <h2>Nuevo pedido telefónico</h2>
+          <form className="phone-dispatch__form" onSubmit={create}>
+            <AddressField label="Origen" hint="Calle y altura de partida" address={origin} onChange={setOrigin} />
+            <AddressField label="Destino" hint="Calle y altura de llegada" address={destination} onChange={setDestination} />
+            <label className="phone-dispatch__field">Móvil para asignar
+              <select value={driverId} onChange={event => setDriverId(event.target.value)}>
+                <option value="">Automático</option>
+                {drivers.filter(driver => driver.isOnline && driver.estado === 'libre').map(driver => (
+                  <option key={driver.chofer_id} value={driver.chofer_id}>Móvil {driver.movil} · {driver.nombre}</option>
+                ))}
+              </select>
+            </label>
+            <button className="btn btn-primary" disabled={busy}>Registrar y ofrecer</button>
           </form>
-          {error && <p role="alert">{error}</p>}
+          {error && <p className="phone-dispatch__error" role="alert">{error}</p>}
           {message && <p role="status">{message}</p>}
-          <ul>
+          <ul className="phone-dispatch__trips">
             {trips.map(trip => (
               <li key={trip.id}>
                 <p>{trip.origen_direccion} → {trip.destino_direccion} · {trip.estado.replaceAll('_', ' ')}
@@ -130,7 +214,7 @@ export default function PhoneDispatch({ drivers }) {
               </li>
             ))}
           </ul>
-        </>
+        </div>
       )}
     </section>
   );
