@@ -73,7 +73,7 @@ export default function LoginScreen({ navigation }) {
 
         navigation.replace('Map', { user: data.user });
       } else {
-        setErrorMessage(data.error || 'No se pudo iniciar sesión');
+        setErrorMessage('No se pudo iniciar sesión');
       }
     } catch (error) {
       setErrorMessage('Hubo un problema de conexión con el servidor.');

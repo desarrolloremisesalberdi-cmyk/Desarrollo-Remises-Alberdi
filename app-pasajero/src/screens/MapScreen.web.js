@@ -1,3 +1,5 @@
+import { notify, confirmAction } from '../feedback';
+import OpenStreetMapAttribution from '../OpenStreetMapAttribution';
 import AdvertisementBanner from '../AdvertisementBanner';
 import { RoutePreview } from '../RoutePreview';
 import { useTripQuote } from '../use-trip-quote';
@@ -6,7 +8,7 @@ import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, sessionHead
 import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
 import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
 import React, { useState, useEffect } from 'react';
-import { Linking, View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
+import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import { io } from 'socket.io-client';
 
@@ -183,7 +185,7 @@ export default function MapScreen({ route, navigation }) {
         setEstadoViaje(null);
         setSolicitando(false);
         setChoferEsperado(null);
-        window.alert(`El Móvil #${data.numero_movil} (${data.nombre_chofer}) no respondió a tiempo.\n¿Deseas elegir otro chofer de la lista o el más rápido?`);
+        notify('warning', `El móvil #${data.numero_movil} no respondió a tiempo. Podés elegir otro chofer.`);
         iniciarPedidoTaxi();
       }
     });
@@ -194,7 +196,7 @@ export default function MapScreen({ route, navigation }) {
         setEstadoViaje(null);
         setSolicitando(false);
         setChoferEsperado(null);
-        window.alert(`El Móvil #${data.numero_movil} no puede tomar el viaje en este momento.\n¿Deseas elegir a otro chofer o asignar el más rápido?`);
+        notify('warning', `El móvil #${data.numero_movil} no está disponible. Podés elegir otro chofer.`);
         iniciarPedidoTaxi();
       }
     });
@@ -208,7 +210,7 @@ export default function MapScreen({ route, navigation }) {
         setChoferAsignado(null);
         setMensajeEspera(null);
         if (data.cancelado_por !== 'pasajero') {
-          window.alert('⚠️ El chofer ha cancelado el viaje. Puedes solicitar otro móvil cuando lo desees.');
+          notify('warning', '⚠️ El chofer ha cancelado el viaje. Puedes solicitar otro móvil cuando lo desees.');
         }
       }
     });
@@ -227,7 +229,9 @@ export default function MapScreen({ route, navigation }) {
   }, [user.id]);
 
   const cancelarViajePasajero = async () => {
-    if (!window.confirm('¿Deseas cancelar la solicitud de taxi actual?')) return;
+    if (!await confirmAction('¿Querés cancelar el pedido actual?', 'Cancelar viaje')) return;
+    const trip = currentTrip.current;
+    if (trip.id !== viajeId || trip.phase >= 4) return;
     if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     try {
       if (viajeId) {
@@ -413,7 +417,7 @@ export default function MapScreen({ route, navigation }) {
 
   const obtenerUbicacionActual = () => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
-      alert('Tu navegador no cuenta con soporte de geolocalización.');
+      notify('warning', 'Tu navegador no cuenta con soporte de geolocalización.');
       return;
     }
     setObteniendoUbicacion(true);
@@ -433,7 +437,7 @@ export default function MapScreen({ route, navigation }) {
       (err) => {
         setObteniendoUbicacion(false);
         console.warn('Error GPS:', err);
-        alert('No se pudo acceder a tu ubicación actual. Asegúrate de permitir el GPS en tu navegador o escribe tu dirección manualmente.');
+        notify('error', 'No se pudo acceder a tu ubicación actual. Asegúrate de permitir el GPS en tu navegador o escribe tu dirección manualmente.');
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
     );
@@ -441,7 +445,7 @@ export default function MapScreen({ route, navigation }) {
 
   const iniciarPedidoTaxi = async () => {
     if (!user.id) {
-      alert('Error: No estás logueado en la base de datos.');
+      notify('warning', 'Iniciá sesión para solicitar un viaje.');
       return;
     }
 
@@ -459,7 +463,7 @@ export default function MapScreen({ route, navigation }) {
     }
 
     if (!cOrigen) {
-      alert('Por favor indica tu punto de partida (o presiona "📍 Usar mi ubicación actual")');
+      notify('warning', 'Por favor indica tu punto de partida (o presiona "📍 Usar mi ubicación actual")');
       return;
     }
 
@@ -471,13 +475,13 @@ export default function MapScreen({ route, navigation }) {
         setDestinoTexto(geoDestino.formattedAddress);
         if (destinoRef.current) destinoRef.current.setAddressText(geoDestino.formattedAddress);
       } else {
-        alert(`No pudimos ubicar con exactitud "${destinoTexto}". Por favor selecciona una de las direcciones sugeridas de la lista.`);
+        notify('error', `No pudimos ubicar con exactitud "${destinoTexto}". Por favor selecciona una de las direcciones sugeridas de la lista.`);
         return;
       }
     }
 
     if (!cDestino) {
-      alert('Por favor, busca y selecciona tu destino en "¿A dónde vas?"');
+      notify('warning', 'Por favor, busca y selecciona tu destino en "¿A dónde vas?"');
       return;
     }
     
@@ -544,7 +548,7 @@ export default function MapScreen({ route, navigation }) {
   const confirmarPedidoTaxi = async (choferDestinado = null) => {
     const validQuote = quote?.cotizacion;
     if (!validQuote || Date.parse(validQuote.expiresAt) <= Date.now()) {
-      alert('Esperá una cotización vigente de la ruta antes de confirmar.');
+      notify('warning', 'Esperá una cotización vigente de la ruta antes de confirmar.');
       return;
     }
     setModalSeleccionChofer(false);
@@ -595,23 +599,23 @@ export default function MapScreen({ route, navigation }) {
           setEstadoViaje('¡Viaje solicitado! Esperando a que el chofer más cercano acepte...');
         }
       } else {
-        alert(data.error || 'Error al solicitar viaje');
+        notify('error', 'Error al solicitar viaje');
         setSolicitando(false);
       }
     } catch (error) {
-      alert('Error de conexión con el servidor');
+      notify('error', 'Error de conexión con el servidor');
       setSolicitando(false);
     }
   };
 
   const pedirLargaDistancia = async (destinoFijo) => {
     if (!user.id) {
-      alert('Error: No estás logueado en la base de datos.');
+      notify('warning', 'Iniciá sesión para solicitar un viaje.');
       return;
     }
     setModalLargaDistancia(false);
     if (destinoFijo.lat == null || destinoFijo.lng == null) {
-      alert('Este destino fijo todavía necesita coordenadas verificadas.');
+      notify('info', 'Este destino fijo todavía necesita coordenadas verificadas.');
       return;
     }
     setSolicitando(true);
@@ -643,10 +647,10 @@ export default function MapScreen({ route, navigation }) {
         }
         setEstadoViaje(`¡Viaje a ${destinoFijo.nombre} solicitado! Esperando a que un chofer acepte...`);
       } else {
-        alert(data.error || 'Error al solicitar viaje de larga distancia');
+        notify('error', 'Error al solicitar viaje de larga distancia');
       }
     } catch (error) {
-      alert('Error de conexión con el servidor');
+      notify('error', 'Error de conexión con el servidor');
     } finally {
       setSolicitando(false);
     }
@@ -691,14 +695,14 @@ export default function MapScreen({ route, navigation }) {
 
   const compartirViajeWhatsApp = async () => {
     const tab = window.open('about:blank', '_blank');
-    if (!tab) return alert('Permití abrir WhatsApp en una nueva pestaña.');
+    if (!tab) return notify('warning', 'Permití abrir WhatsApp en una nueva pestaña.');
     tab.opener = null;
     try {
       const message = await shareTrackingMessage(viajeId);
       tab.location.replace('https://api.whatsapp.com/send?text=' + encodeURIComponent(message));
     } catch (error) {
       tab.close();
-      alert(error.message || 'No se pudo abrir WhatsApp.');
+      notify('error', 'No se pudo abrir WhatsApp.');
     }
   };
 
@@ -776,13 +780,13 @@ export default function MapScreen({ route, navigation }) {
           setEtiquetasSeleccionadas([]);
           setModalCalificacion(true);
         } else {
-          alert('Viaje Finalizado\nGracias por viajar con Taxis Alberdi.');
+          notify('success', 'Viaje Finalizado\nGracias por viajar con Taxis Alberdi.');
         }
       } else {
-        alert('No se pudo registrar el pago');
+        notify('error', 'No se pudo registrar el pago');
       }
     } catch (error) {
-      alert('Error de conexión');
+      notify('error', 'Error de conexión');
     }
   };
 
@@ -806,10 +810,10 @@ export default function MapScreen({ route, navigation }) {
           etiquetas: etiquetasSeleccionadas
         })
       });
-      alert('⭐ ¡Muchas gracias por tu calificación!\nTu opinión ayuda a mantener la máxima calidad de Taxis Alberdi.');
+      notify('success', '⭐ ¡Muchas gracias por tu calificación!\nTu opinión ayuda a mantener la máxima calidad de Taxis Alberdi.');
     } catch (err) {
       console.log('Error enviando calificacion:', err);
-      alert('¡Gracias por calificar tu viaje!');
+      notify('success', '¡Gracias por calificar tu viaje!');
     } finally {
       setEnviandoCalificacion(false);
       setModalCalificacion(false);
@@ -994,6 +998,7 @@ export default function MapScreen({ route, navigation }) {
                 <View style={{ flex: 1 }}>
                   <View style={{ zIndex: 20, marginBottom: 10 }}>
                     <GooglePlacesAutocomplete
+                      ListFooterComponent={<OpenStreetMapAttribution />}
                       ref={origenRef}
                       placeholder="¿Dónde te buscamos?"
                       fetchDetails={true}
@@ -1025,19 +1030,24 @@ export default function MapScreen({ route, navigation }) {
                       styles={googlePlacesStyles}
                         enablePoweredByContainer={false}
                     />
-                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
 
                   <View style={{ zIndex: 10 }}>
                     <GooglePlacesAutocomplete
+                      ListFooterComponent={<OpenStreetMapAttribution />}
                       ref={destinoRef}
                       placeholder="¿A dónde vas?"
                       fetchDetails={true}
                       textInputProps={{
-                        onChangeText: (text) => setDestinoTexto(text),
+                        onChangeText: (text) => {
+                          if (text === destinoTexto) return;
+                          setDestinoTexto(text);
+                          setCoordsDestino(null);
+                        },
                         placeholderTextColor: '#64748b'
                       }}
                       onPress={(data, details = null) => {
+                        if (!details?.geometry?.location) return;
                         setDestinoTexto(data.description);
                         setCoordsDestino({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
                       }}
@@ -1057,7 +1067,6 @@ export default function MapScreen({ route, navigation }) {
                       styles={googlePlacesStyles}
                         enablePoweredByContainer={false}
                     />
-                    <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                   </View>
                 </View>
               </View>
@@ -1338,6 +1347,7 @@ export default function MapScreen({ route, navigation }) {
                     <View style={{ zIndex: 30, marginBottom: 10 }}>
                       <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>Punto de partida (simulación):</Text>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         placeholder="Origen de simulación"
                         fetchDetails={true}
                         onPress={(data, details = null) => {
@@ -1348,12 +1358,12 @@ export default function MapScreen({ route, navigation }) {
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                         enablePoweredByContainer={false}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
 
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
                       <Text style={{ color: '#94a3b8', fontSize: 12, fontWeight: '600', marginBottom: 4 }}>Destino (simulación):</Text>
                       <GooglePlacesAutocomplete
+                        ListFooterComponent={<OpenStreetMapAttribution />}
                         placeholder="Destino de simulación"
                         fetchDetails={true}
                         onPress={(data, details = null) => {
@@ -1364,7 +1374,6 @@ export default function MapScreen({ route, navigation }) {
                         styles={{...googlePlacesStyles, textInput: {...googlePlacesStyles.textInput, height: 42}}}
                         enablePoweredByContainer={false}
                       />
-                      <Text accessibilityRole="link" style={{ color: "#94a3b8", fontSize: 11 }} onPress={() => Linking.openURL("https://www.openstreetmap.org/copyright")} accessibilityLabel="Datos de OpenStreetMap">&#169; OpenStreetMap contributors</Text>
                     </View>
                     
                     {(!coordsOrigenSim && !coordsOrigen) || (!coordsDestinoSim && !coordsDestino) ? (

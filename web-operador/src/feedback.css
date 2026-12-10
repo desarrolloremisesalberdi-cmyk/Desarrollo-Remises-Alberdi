@@ -1,0 +1,57 @@
+.alberdi-toasts {
+  position: fixed;
+  z-index: 10000;
+  top: max(4.5rem, env(safe-area-inset-top));
+  right: max(1rem, env(safe-area-inset-right));
+  width: min(25rem, calc(100% - 2rem));
+  display: grid;
+  gap: .5rem;
+  pointer-events: none;
+}
+.alberdi-feedback {
+  --notice: #60a5fa;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .7rem;
+  padding: .8rem;
+  color: #f1f5f9;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-inline-start: 4px solid var(--notice);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #0005;
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.alberdi-feedback strong, .alberdi-feedback-icon { color: var(--notice); }
+.alberdi-feedback-icon, .alberdi-dialog h2 span { font-weight: 800; }
+.alberdi-success { --notice: #34d399; }
+.alberdi-error { --notice: #f87171; }
+.alberdi-warning { --notice: #fbbf24; }
+.alberdi-feedback button, .alberdi-dialog button {
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: .5rem .75rem;
+  min-height: 44px;
+  min-width: 44px;
+}
+.alberdi-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  color: #f1f5f9;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 16px;
+  padding: 1.25rem;
+}
+.alberdi-dialog::backdrop { background: #030712a6; }
+.alberdi-dialog h2 { margin-top: 0; font-size: 1.15rem; }
+.alberdi-dialog h2 span { color: #fbbf24; margin-inline-end: .4rem; }
+.alberdi-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+.alberdi-dialog button[value="confirm"] { background: #fbbf24; color: #111827; border-color: #fbbf24; }

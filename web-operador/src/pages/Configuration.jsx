@@ -1,3 +1,4 @@
+import { notify, confirmAction } from '../feedback';
 import { apiFetch } from '../session';
 import { API_URL } from '../config';
 import React, { useState, useEffect } from 'react';
@@ -5,7 +6,6 @@ import { Settings, Save } from 'lucide-react';
 
 export default function Configuration() {
   const [coverage, setCoverage] = useState(null);
-  const [coverageMessage, setCoverageMessage] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     apiFetch(API_URL + '/api/cobertura', { signal: controller.signal })
@@ -16,16 +16,15 @@ export default function Configuration() {
   }, []);
   async function saveCoverage(event) {
     event.preventDefault();
-    setCoverageMessage('');
     try {
       const values = Object.fromEntries(['lat', 'lng', 'radiusKm'].map(key => [key, Number(coverage[key])]));
       const response = await apiFetch(API_URL + '/api/cobertura', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values),
       });
-      const result = await response.json();
-      setCoverageMessage(response.ok ? 'Cobertura guardada.' : result.error || 'No se pudo guardar la cobertura.');
+      if (response.ok) notify('success', 'Cobertura guardada.');
+      else notify('error', 'No se pudo guardar la cobertura.');
     } catch {
-      setCoverageMessage('No se pudo contactar al servidor.');
+      notify('error', 'No se pudo contactar al servidor.');
     }
   }
   const [tarifas, setTarifas] = useState({
@@ -103,12 +102,12 @@ export default function Configuration() {
       });
       const data = await res.json();
       if (data.success) {
-        alert('Configuración guardada correctamente.');
+        notify('success', 'Configuración guardada correctamente.');
       } else {
-        alert('Error al guardar configuración: ' + data.error);
+        notify('error', "No se pudo guardar la configuración.");
       }
     } catch (error) {
-      alert('Error de conexión');
+      notify('error', 'Error de conexión');
     } finally {
       setSaving(false);
     }
@@ -127,22 +126,28 @@ export default function Configuration() {
       if (data.success) {
         setDestinos([...destinos, data.destino]);
         setNuevoDestino({ nombre: '', precio: '' });
+        notify('success', 'Destino agregado.');
+      } else {
+        notify('error', 'No se pudo agregar el destino.');
       }
     } catch (error) {
-      alert('Error al agregar destino');
+      notify('error', 'Error al agregar destino');
     }
   };
 
   const handleDeleteDestino = async (id) => {
-    if (!window.confirm('¿Eliminar destino?')) return;
+    if (!(await confirmAction('¿Eliminar destino?', 'Eliminar destino'))) return;
     try {
       const res = await apiFetch(`${API_URL}/api/destinos_fijos/${id}`, { method: 'DELETE' });
       const data = await res.json();
       if (data.success) {
         setDestinos(destinos.filter(d => d.id !== id));
+        notify('success', 'Destino eliminado.');
+      } else {
+        notify('error', 'No se pudo eliminar el destino.');
       }
     } catch (error) {
-      alert('Error al eliminar destino');
+      notify('error', 'Error al eliminar destino');
     }
   };
 
@@ -158,9 +163,12 @@ export default function Configuration() {
       if (data.success) {
         setDestinos(destinos.map(d => d.id === id ? data.destino : d));
         setEditingDestino(null);
+        notify('success', 'Destino actualizado.');
+      } else {
+        notify('error', 'No se pudo actualizar el destino.');
       }
     } catch (error) {
-      alert('Error al actualizar destino');
+      notify('error', 'Error al actualizar destino');
     }
   };
 
@@ -181,7 +189,6 @@ export default function Configuration() {
             </label>
           ))}
           {coverage.editable && <button type="submit" className="btn">Guardar cobertura</button>}
-          {coverageMessage && <p role="status">{coverageMessage}</p>}
         </form>
       )}
 

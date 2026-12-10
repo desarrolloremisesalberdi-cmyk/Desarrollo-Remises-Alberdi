@@ -1,3 +1,4 @@
+import { notify, confirmAction } from '../feedback';
 import { attachSessionSocket, apiFetch as authenticatedFetch, sessionToken, readAttachment } from '../session';
 import { API_URL } from '../config';
 import React, { useState } from 'react';
@@ -57,12 +58,13 @@ export default function Drivers() {
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
-        setDeleteError(result.error || 'No se pudo eliminar el chofer.');
+        setDeleteError('No se pudo eliminar el chofer.');
         return;
       }
       setDriversList(previous => previous.filter(driver => driver.id !== id));
       setSelectedDriver(previous => previous?.id === id ? null : previous);
       deleteDialog.current?.close();
+      notify('success', 'Chofer eliminado.');
     } catch {
       setDeleteError('No se pudo confirmar la eliminación. Actualizá el padrón antes de volver a intentar.');
     } finally {
@@ -192,12 +194,12 @@ export default function Drivers() {
           setViewingDriver(updatedSelected);
         }
         setEditingDriver(null);
-        alert('Chofer actualizado correctamente');
+        notify('success', 'Chofer actualizado correctamente');
       } else {
-        alert(data.error || 'Error al actualizar');
+        notify('error', 'Error al actualizar');
       }
     } catch (error) {
-      alert('Error de red: ' + error.message);
+      notify('error', 'Revisá tu conexión e intentá nuevamente.');
     }
   };
 
@@ -205,11 +207,11 @@ export default function Drivers() {
     e.preventDefault();
     if (!passwordModalDriver) return;
     if (!newPassword || newPassword.trim().length < 4) {
-      alert('La nueva contraseña debe tener al menos 4 caracteres.');
+      notify('warning', 'La nueva contraseña debe tener al menos 4 caracteres.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      alert('Las contraseñas ingresadas no coinciden.');
+      notify('warning', 'Las contraseñas ingresadas no coinciden.');
       return;
     }
 
@@ -222,15 +224,15 @@ export default function Drivers() {
       });
       const data = await res.json();
       if (data.success) {
-        alert(`✅ Contraseña restablecida con éxito para ${passwordModalDriver.nombreCompleto} (Móvil #${passwordModalDriver.movilStr}).`);
+        notify('success', `✅ Contraseña restablecida con éxito para ${passwordModalDriver.nombreCompleto} (Móvil #${passwordModalDriver.movilStr}).`);
         setPasswordModalDriver(null);
         setNewPassword('');
         setConfirmPassword('');
       } else {
-        alert('Error: ' + (data.error || 'No se pudo cambiar la contraseña.'));
+        notify('error', "No se pudo cambiar la contraseña.");
       }
     } catch (error) {
-      alert('Error de conexión: ' + error.message);
+      notify('error', 'Revisá tu conexión e intentá nuevamente.');
     } finally {
       setSavingPassword(false);
     }
@@ -504,7 +506,7 @@ export default function Drivers() {
                       const documentos = await Promise.all(Object.entries(accesos).map(async ([field, access]) => [field, await readAttachment(access)]));
                       setViewingDriver({ ...chosen, ...Object.fromEntries(documentos) });
                       setViewTab('todo');
-                    } catch { window.alert('No se pudo consultar la documentación.'); }
+                    } catch { notify('error', 'No se pudo consultar la documentación.'); }
                   }}
                 >
                   <Eye size={16} />
@@ -529,12 +531,12 @@ export default function Drivers() {
 
                 <button 
                   className={`btn ${selectedDriver.suspendido ? 'btn-primary' : 'btn-danger'}`}
-                  onClick={() => {
+                  onClick={async () => {
                     const confirmMsg = selectedDriver.suspendido 
                       ? `¿Estás seguro de que quieres habilitar a ${selectedDriver.nombre}?`
                       : `¿Estás seguro de que quieres suspender a ${selectedDriver.nombre}? No podrá iniciar sesión.`;
                     
-                    if (window.confirm(confirmMsg)) {
+                    if ((await confirmAction(confirmMsg, selectedDriver.suspendido ? 'Habilitar' : 'Suspender'))) {
                       apiFetch('/api/choferes/toggle-suspend', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -547,10 +549,12 @@ export default function Drivers() {
                             d.id === selectedDriver.id ? { ...d, suspendido: !selectedDriver.suspendido } : d
                           ));
                           setSelectedDriver({ ...selectedDriver, suspendido: !selectedDriver.suspendido });
+                          notify('success', selectedDriver.suspendido ? 'Chofer habilitado.' : 'Chofer suspendido.');
                         } else {
-                          alert(data.error);
+                          notify('error', "No se pudo actualizar el chofer.");
                         }
-                      });
+                      })
+                      .catch(() => notify('error', 'No se pudo actualizar el chofer.'));
                     }
                   }}
                 >

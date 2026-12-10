@@ -1,3 +1,4 @@
+import { notify } from '../feedback';
 import { apiFetch, readAttachment } from '../session';
 import { API_URL } from '../config';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -511,7 +512,7 @@ export default function Finances() {
                               const comprobante_url = await readAttachment(acceso);
                               if (!comprobante_url) throw new Error();
                               setReceiptModal({ ...trip, comprobante_url });
-                            } catch { window.alert('No se pudo consultar el comprobante.'); }
+                            } catch { notify('error', 'No se pudo consultar el comprobante.'); }
                           }}
                           style={{
                             background: 'rgba(59, 130, 246, 0.2)',

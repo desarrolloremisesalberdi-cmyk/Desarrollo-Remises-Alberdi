@@ -1,3 +1,4 @@
+import { notify } from '../feedback';
 import React, { useEffect, useState } from 'react';
 import { API_URL } from '../config';
 import { apiFetch } from '../session';
@@ -13,7 +14,6 @@ export default function Advertising() {
   const [lists, setLists] = useState({ advertisers: [], campaigns: [] });
   const [advertiser, setAdvertiser] = useState(advertiserInitial);
   const [campaign, setCampaign] = useState(campaignInitial);
-  const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
   useEffect(() => {
@@ -33,23 +33,21 @@ export default function Advertising() {
     if (!response.ok) throw new Error('No se pudo cargar la publicidad.');
     setLists(await response.json());
   }
-  useEffect(() => { refresh().catch(error => setMessage(error.message)); }, []);
+  useEffect(() => { refresh().catch(() => notify('error', 'No se pudo cargar la publicidad.')); }, []);
 
   async function save(event, path, value, clear) {
     event.preventDefault();
     setBusy(true);
-    setMessage('');
     try {
       const response = await apiFetch(API_URL + '/api/publicidad/' + path, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'No se pudo guardar.');
+      if (!response.ok) throw new Error('No se pudo guardar.');
       clear();
-      await refresh();
-      setMessage('Cambios guardados.');
-    } catch (error) {
-      setMessage(error.message);
+      notify('success', 'Cambios guardados.');
+      await refresh().catch(() => notify('error', 'No se pudo actualizar la lista de publicidad.'));
+    } catch {
+      notify('error', 'No se pudo guardar la publicidad.');
     } finally {
       setBusy(false);
     }
@@ -59,7 +57,7 @@ export default function Advertising() {
     const file = event.target.files[0];
     if (!file) return;
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1024 * 1024) {
-      setMessage('Elegí una imagen PNG, JPEG o WebP de hasta 1 MiB.');
+      notify('warning', 'Elegí una imagen PNG, JPEG o WebP de hasta 1 MiB.');
       return;
     }
     const reader = new FileReader();
@@ -72,7 +70,6 @@ export default function Advertising() {
   return (
     <section>
       <h1>Publicidad</h1>
-      {message && <p role="status">{message}</p>}
       <form className="card" onSubmit={event => save(event, 'anunciantes', advertiser, () => setAdvertiser(advertiserInitial))}>
         <h2>{advertiser.id ? 'Editar anunciante' : 'Nuevo anunciante'}</h2>
         <label>Nombre comercial <input required maxLength={120} value={advertiser.name} onChange={e => setAdvertiser({ ...advertiser, name: e.target.value })} /></label>

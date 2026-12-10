@@ -12,7 +12,7 @@
     "android": {
       "softwareKeyboardLayoutMode": "resize",
       "package": "com.radiotaxisalberdi.pasajero",
-      "versionCode": 5,
+      "versionCode": 8,
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION"

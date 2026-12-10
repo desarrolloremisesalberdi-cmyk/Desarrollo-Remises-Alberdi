@@ -1,3 +1,4 @@
+import { notify, confirmAction } from '../feedback';
 import AdvertisementBanner from '../AdvertisementBanner';
 import { useRouteAnchor } from '../use-route-anchor';
 import { RoutePreview } from '../RoutePreview';
@@ -5,7 +6,7 @@ import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, clearSession, readTripReceipt } from '../session';
 import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { View, StyleSheet, Text, TouchableOpacity, Alert, useColorScheme, Image } from 'react-native';
+import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Image } from 'react-native';
 import { io } from 'socket.io-client';
 import { obtenerRutaGuiada, calcularEstadoNavegacionEnVivo, formatearDistancia, calcularDistanciaMetros } from '../utils/guidedNavigation';
 
@@ -81,13 +82,13 @@ export default function MainScreen({ route, navigation }) {
             estado: ocupado ? 'ocupado' : 'libre',
             foto_url: chofer.foto_url || null
           });
-          alert('Ubicación GPS sincronizada.');
+          notify('success', 'Ubicación GPS sincronizada.');
         },
         (error) => {
           if (error.code === error.PERMISSION_DENIED) {
-            alert('Permiso de GPS denegado en tu navegador. Haz clic en el ícono del candado o ubicación en la barra de direcciones de tu navegador para permitir el acceso.');
+            notify('warning', 'Permiso de GPS denegado en tu navegador. Haz clic en el ícono del candado o ubicación en la barra de direcciones de tu navegador para permitir el acceso.');
           } else {
-            alert('No se pudo obtener el GPS exacto en este navegador/PC (puede deberse a VPN o falta de sensor satelital). Se mantiene la ubicación central en Casilda.');
+            notify('error', 'No se pudo obtener el GPS exacto en este navegador/PC (puede deberse a VPN o falta de sensor satelital). Se mantiene la ubicación central en Casilda.');
           }
         },
         { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
@@ -318,7 +319,7 @@ export default function MainScreen({ route, navigation }) {
               const audio = new window.Audio('https://actions.google.com/sounds/v1/alarms/beep_short.ogg');
               audio.play();
             } catch (e) {}
-            alert('📞 La Base te ha asignado un VIAJE TELEFÓNICO.\n\nTu estado cambió automáticamente a OCUPADO.\nEste viaje NO rinde comisión a la app (0% Comisión).\nAl completar el viaje, presiona "Finalizar Viaje" para volver a LIBRE automáticamente.');
+            notify('info', '📞 La Base te ha asignado un VIAJE TELEFÓNICO.\n\nTu estado cambió automáticamente a OCUPADO.\nEste viaje NO rinde comisión a la app (0% Comisión).\nAl completar el viaje, presiona "Finalizar Viaje" para volver a LIBRE automáticamente.');
           }
         } else if (data.estado === 'libre') {
           setViajeTelefonicoActivo(false);
@@ -340,7 +341,7 @@ export default function MainScreen({ route, navigation }) {
         setMinutosEspera(0);
         setIsOnline(true); // Vuelve automáticamente a LIBRE
         if (data.cancelado_por !== 'chofer') {
-          alert('⚠️ El viaje fue cancelado. Tu estado volvió automáticamente a LIBRE.');
+          notify('warning', '⚠️ El viaje fue cancelado. Tu estado volvió automáticamente a LIBRE.');
         }
       }
     });
@@ -509,13 +510,13 @@ export default function MainScreen({ route, navigation }) {
           (error) => {
             console.warn('Error obteniendo ubicación', error);
             if (error.code === error.PERMISSION_DENIED) {
-              alert('Permiso de GPS denegado. Actívalo en tu navegador para trabajar.');
+              notify('warning', 'Permiso de GPS denegado. Actívalo en tu navegador para trabajar.');
             }
           },
           { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
         );
       } else {
-        alert("Tu navegador no soporta GPS.");
+        notify('warning', "Tu navegador no soporta GPS.");
       }
     } else {
       socket.emit('update_location', {
@@ -652,7 +653,7 @@ export default function MainScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        alert('¡Viaje Aceptado! Dirígete al punto de partida.');
+        notify('success', '¡Viaje Aceptado! Dirígete al punto de partida.');
         setActiveTrip({
           ...data.viaje,
           origen_direccion: incomingRide.origen_direccion || (data.viaje && data.viaje.origen_direccion)
@@ -660,10 +661,10 @@ export default function MainScreen({ route, navigation }) {
         setConfirmadoJubilado(false);
         setIsOnline(false); // Automáticamente pasa a ocupado
       } else {
-        alert('Error al aceptar el viaje: ' + data.error);
+        notify('error', "No se pudo aceptar el viaje.");
       }
     } catch (error) {
-      alert('Error de conexión');
+      notify('error', 'Error de conexión');
     }
     setIncomingRide(null);
   };
@@ -701,10 +702,10 @@ export default function MainScreen({ route, navigation }) {
       if (data.success) {
         setActiveTrip({ ...activeTrip, estado: 'en_viaje' });
       } else {
-        alert('Error al empezar el recorrido');
+        notify('error', 'Error al empezar el recorrido');
       }
     } catch (err) {
-      alert('Error de conexión');
+      notify('error', 'Error de conexión');
     }
   };
 
@@ -762,7 +763,7 @@ export default function MainScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        alert(`✅ Viaje Finalizado.\nDistancia: ${data.viaje.distancia_km.toFixed(2)} km\nMonto a Cobrar: $${data.viaje.monto_calculado}\nComisión Base: $${data.viaje.comision_admin}\n\nTu estado volvió automáticamente a LIBRE.`);
+        notify('success', `✅ Viaje Finalizado.\nDistancia: ${data.viaje.distancia_km.toFixed(2)} km\nMonto a Cobrar: $${data.viaje.monto_calculado}\nComisión Base: $${data.viaje.comision_admin}\n\nTu estado volvió automáticamente a LIBRE.`);
       }
     } catch (err) {
       console.error('Error al finalizar viaje:', err);
@@ -777,7 +778,8 @@ export default function MainScreen({ route, navigation }) {
 
   const cancelarViajeActivo = async () => {
     if (!activeTrip) return;
-    if (!window.confirm('¿Estás seguro de que deseas cancelar este viaje? Volverás automáticamente al estado LIBRE.')) return;
+    if (!(await confirmAction('¿Estás seguro de que deseas cancelar este viaje? Volverás automáticamente al estado LIBRE.', 'Cancelar viaje'))) return;
+    if (activeTripRef.current?.id !== activeTrip.id) return;
     try {
       if (esperaIntervalId) clearInterval(esperaIntervalId);
       await apiFetch(`${API_URL}/api/viajes/cancel`, {
@@ -798,7 +800,7 @@ export default function MainScreen({ route, navigation }) {
     setMinutosEspera(0);
     setEsperaIntervalId(null);
     setIsOnline(true); // Vuelve automáticamente a LIBRE
-    alert('Viaje cancelado. Tu estado volvió automáticamente a LIBRE.');
+    notify('warning', 'Viaje cancelado. Tu estado volvió automáticamente a LIBRE.');
   };
 
   const finalizarViajeTelefonico = async () => {
@@ -838,7 +840,7 @@ export default function MainScreen({ route, navigation }) {
       console.log('Error al actualizar estado:', e);
     }
 
-    alert('✅ Viaje telefónico finalizado.\nYa te encuentras LIBRE para recibir solicitudes.');
+    notify('success', '✅ Viaje telefónico finalizado.\nYa te encuentras LIBRE para recibir solicitudes.');
   };
 
   const handleRequestManualClose = async () => {
@@ -851,13 +853,13 @@ export default function MainScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        alert('Solicitud enviada. Esperando que el operador fije el monto...');
+        notify('info', 'Solicitud enviada. Esperando que el operador fije el monto...');
         setActiveTrip({ ...activeTrip, requiere_cierre_manual: true });
       } else {
-        alert('Error: ' + data.error);
+        notify('error', "No se pudo solicitar el cierre manual.");
       }
     } catch (err) {
-      alert('Error de conexión');
+      notify('error', 'Error de conexión');
     }
   };
 
@@ -895,10 +897,10 @@ export default function MainScreen({ route, navigation }) {
       if (result.success) {
         setActiveTrip(previous => previous?.id === activeTrip.id ? { ...previous, llegada_confirmada_en: result.llegada } : previous);
       } else {
-        alert(result.error || 'No se pudo confirmar la llegada.');
+        notify('error', 'No se pudo confirmar la llegada.');
       }
     } catch {
-      alert('Volvé a intentar al recuperar la conexión.');
+      notify('error', 'Volvé a intentar al recuperar la conexión.');
     }
   }
 
@@ -1331,7 +1333,10 @@ export default function MainScreen({ route, navigation }) {
                   <TouchableOpacity accessibilityRole="button" onPress={() => void confirmarLlegada()} style={{ padding: 10 }}>
                     <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Confirmar llegada</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity accessibilityRole="button" onPress={() => { if (window.confirm('¿Acordaste con el pasajero encontrarse en este punto cercano?')) void confirmarLlegada(true); }} style={{ padding: 10 }}>
+                  <TouchableOpacity accessibilityRole="button" onPress={async () => {
+                    const accepted = await confirmAction('¿Acordaste con el pasajero encontrarse en este punto cercano?');
+                    if (accepted && activeTripRef.current?.id === activeTrip.id) void confirmarLlegada(true);
+                  }} style={{ padding: 10 }}>
                     <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Punto acordado</Text>
                   </TouchableOpacity>
                 </View>

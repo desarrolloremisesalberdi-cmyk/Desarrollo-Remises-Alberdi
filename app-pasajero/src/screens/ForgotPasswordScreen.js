@@ -1,7 +1,8 @@
+import { notify } from '../feedback';
 import { AuthError, AuthForm } from '../AuthForm';
 import { API_URL } from '../config';
 import React, { useState } from 'react';
-import { Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Keyboard, Platform } from 'react-native';
+import { Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Keyboard } from 'react-native';
 
 
 export default function ForgotPasswordScreen({ navigation }) {
@@ -34,19 +35,10 @@ export default function ForgotPasswordScreen({ navigation }) {
 
       const data = await response.json();
       if (data.success) {
-        const showSuccess = () => Alert.alert(
-          'Recuperación de contraseña',
-          data.message || 'Si existe una cuenta para ese correo, recibirás instrucciones.',
-          [{ text: 'Continuar', onPress: () => navigation.navigate('ResetPassword', { email: email.trim() }) }]
-        );
-        if (Platform.OS === 'web') {
-          window.alert(data.message || 'Si existe una cuenta para ese correo, recibirás instrucciones.');
-          navigation.navigate('ResetPassword', { email: email.trim() });
-        } else {
-          showSuccess();
-        }
+        notify('info', 'Si hay una cuenta asociada al correo, vas a recibir instrucciones.');
+        navigation.navigate('ResetPassword', { email: email.trim() });
       } else {
-        setErrorMessage(data.error || 'Error al solicitar el código.');
+        setErrorMessage('Error al solicitar el código.');
       }
     } catch (error) {
       clearTimeout(timeoutId);

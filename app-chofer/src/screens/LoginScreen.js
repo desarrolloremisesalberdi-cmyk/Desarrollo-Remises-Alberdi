@@ -139,7 +139,7 @@ export default function LoginScreen({ navigation }) {
         if (data.error === 'suspended') {
           setErrorMessage('Usuario bloqueado. Comuniquese con el operador.');
         } else {
-          setErrorMessage(data.error || 'Error al iniciar sesión');
+          setErrorMessage('Error al iniciar sesión');
         }
       }
     } catch (error) {

@@ -1,4 +1,5 @@
 import { API_URL, SUPPORT_PHONE } from '../config';
+import { notify } from '../feedback';
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap, useMapEvents } from 'react-leaflet';
@@ -97,6 +98,10 @@ export default function PublicTracking() {
   const [estadoViaje, setEstadoViaje] = useState('en_camino');
 
   useEffect(() => {
+    if (error) return notify('error', error);
+  }, [error]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let timer;
     setViaje(null);
@@ -131,7 +136,6 @@ export default function PublicTracking() {
           ? [Number(active.vehiculo_lat), Number(active.vehiculo_lng)] : null);
       } catch {
         if (controller.signal.aborted) return;
-        setViaje(null);
         setChoferLoc(null);
         setError('Se perdió la conexión con el seguimiento.');
       } finally {
@@ -185,11 +189,11 @@ export default function PublicTracking() {
   const statusBadge = getStatusBadge();
   const chofer = viaje?.chofer;
 
-  if (loading || error || !viaje) {
+  if (loading || !viaje) {
     return (
       <main style={{ background: '#0f172a', color: '#f8fafc', minHeight: '100vh', padding: 24 }}>
         <h1>Radio Taxis Alberdi</h1>
-        <p role={error ? 'alert' : 'status'}>{error || 'Cargando seguimiento…'}</p>
+        <p role="status">{error ? 'Seguimiento no disponible' : 'Cargando seguimiento…'}</p>
       </main>
     );
   }
@@ -234,7 +238,7 @@ export default function PublicTracking() {
           display: 'flex',
           alignItems: 'center',
           gap: 6,
-          background: 'rgba(239, 68, 68, 0.15)',
+          background: error ? 'rgba(251, 191, 36, 0.15)' : 'rgba(239, 68, 68, 0.15)',
           padding: '6px 12px',
           borderRadius: 20,
           border: '1px solid rgba(239, 68, 68, 0.3)'
@@ -243,12 +247,12 @@ export default function PublicTracking() {
             width: 8,
             height: 8,
             borderRadius: '50%',
-            backgroundColor: '#ef4444',
+            backgroundColor: error ? '#fbbf24' : '#ef4444',
             display: 'inline-block',
-            boxShadow: '0 0 8px #ef4444'
+            boxShadow: error ? 'none' : '0 0 8px #ef4444'
           }} />
-          <span style={{ color: '#f87171', fontWeight: 800, fontSize: '0.75rem', letterSpacing: '0.5px' }}>
-            EN VIVO
+          <span style={{ color: error ? '#fbbf24' : '#f87171', fontWeight: 800, fontSize: '0.75rem', letterSpacing: '0.5px' }}>
+            {error ? 'RECONECTANDO' : 'EN VIVO'}
           </span>
         </div>
       </header>

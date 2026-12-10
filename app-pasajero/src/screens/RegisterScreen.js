@@ -1,7 +1,8 @@
+import { notify } from '../feedback';
 import { AuthError, AuthForm, PasswordInput } from '../AuthForm';
 import { API_URL } from '../config';
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Image, Keyboard, Alert, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Image, Keyboard } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
 
@@ -21,8 +22,7 @@ export default function RegisterScreen({ navigation }) {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     
     if (permissionResult.granted === false) {
-      if (Platform.OS === 'web') window.alert("Necesitamos permisos para acceder a tus fotos.");
-      else Alert.alert("Necesitamos permisos para acceder a tus fotos.");
+      notify('warning', "Necesitamos permisos para acceder a tus fotos.");
       return;
     }
 
@@ -73,11 +73,10 @@ export default function RegisterScreen({ navigation }) {
 
       const data = await response.json();
       if (data.success) {
-        if (Platform.OS === 'web') window.alert('Cuenta creada exitosamente. Ahora puedes iniciar sesión.');
-        else Alert.alert('Cuenta creada exitosamente. Ahora puedes iniciar sesión.');
+        notify('success', 'Cuenta creada. Ya podés iniciar sesión.');
         navigation.goBack();
       } else {
-        setErrorMessage(data.error || 'Error al registrar.');
+        setErrorMessage('Error al registrar.');
       }
     } catch (error) {
       setErrorMessage('Error de conexión con el servidor.');

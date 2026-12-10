@@ -1,7 +1,8 @@
+import { notify } from '../feedback';
 import { AuthError, AuthForm, PasswordInput } from '../AuthForm';
 import { API_URL } from '../config';
 import React, { useState } from 'react';
-import { Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Keyboard, Platform } from 'react-native';
+import { Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Keyboard } from 'react-native';
 
 
 export default function ResetPasswordScreen({ route, navigation }) {
@@ -41,24 +42,10 @@ export default function ResetPasswordScreen({ route, navigation }) {
 
       const data = await response.json();
       if (data.success) {
-        const showSuccess = () => Alert.alert(
-          '¡Éxito!',
-          'Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva clave.',
-          [
-            {
-              text: 'Iniciar Sesión',
-              onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Login' }] })
-            }
-          ]
-        );
-        if (Platform.OS === 'web') {
-          window.alert('Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva clave.');
-          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-        } else {
-          showSuccess();
-        }
+        notify('success', 'Contraseña actualizada. Ya podés iniciar sesión.');
+        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
       } else {
-        setErrorMessage(data.error || 'El código es incorrecto o ha vencido.');
+        setErrorMessage('El código es incorrecto o ha vencido.');
       }
     } catch (error) {
       clearTimeout(timeoutId);

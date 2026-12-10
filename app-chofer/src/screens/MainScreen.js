@@ -1,3 +1,4 @@
+import { notify, showConfirmation } from '../feedback';
 import AdvertisementBanner from '../AdvertisementBanner';
 import { useRouteAnchor } from '../use-route-anchor';
 import { useNativeNotifications, alertValidOffer } from '../native-notifications';
@@ -5,7 +6,7 @@ import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, readAttachment, readTripReceipt, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
 import { API_URL as SOCKET_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Alert, AppState, Image, Dimensions, ScrollView, Vibration, ActivityIndicator, Modal, Linking, Platform } from 'react-native';
+import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, AppState, Image, Dimensions, ScrollView, Vibration, ActivityIndicator, Modal, Linking, Platform } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
@@ -248,10 +249,7 @@ export default function MainScreen({ route, navigation }) {
           setIsOnline(false);
           if (data.origen === 'base_telefonica') {
             setViajeTelefonicoActivo(true);
-            Alert.alert(
-              '📞 VIAJE TELEFÓNICO ASIGNADO',
-              'La Base te ha asignado un viaje tomado por llamada telefónica.\n\nTu estado cambió automáticamente a OCUPADO.\nEste viaje NO rinde comisión a la app (0% Comisión).\nAl completar el viaje, presiona "Finalizar Viaje" para volver a LIBRE automáticamente.'
-            );
+            notify('info', 'La Base te ha asignado un viaje tomado por llamada telefónica.\n\nTu estado cambió automáticamente a OCUPADO.\nEste viaje NO rinde comisión a la app (0% Comisión).\nAl completar el viaje, presiona "Finalizar Viaje" para volver a LIBRE automáticamente.', 'VIAJE TELEFÓNICO ASIGNADO');
           }
         } else if (data.estado === 'libre') {
           setViajeTelefonicoActivo(false);
@@ -275,7 +273,7 @@ export default function MainScreen({ route, navigation }) {
         setMinutosEspera(0);
         setIsOnline(true); // Vuelve automáticamente a LIBRE
         if (data.cancelado_por !== 'chofer') {
-          Alert.alert('⚠️ Viaje Cancelado', 'El viaje fue cancelado. Tu estado volvió automáticamente a LIBRE.');
+          notify('warning', 'El viaje fue cancelado. Tu estado volvió automáticamente a LIBRE.', 'Viaje Cancelado');
         }
       }
     });
@@ -288,10 +286,7 @@ export default function MainScreen({ route, navigation }) {
         .catch(() => {});
       setComprobanteAprobado(false);
       Vibration.vibrate([0, 300, 150, 300]);
-      Alert.alert(
-        '📄 Comprobante Recibido',
-        'El pasajero ha adjuntado el comprobante de transferencia. Por favor revísalo en tu pantalla y valídalo.'
-      );
+      notify('info', 'El pasajero ha adjuntado el comprobante de transferencia. Por favor revísalo en tu pantalla y valídalo.', 'Comprobante Recibido');
     });
 
     return () => {
@@ -491,7 +486,7 @@ export default function MainScreen({ route, navigation }) {
       if (isOnline || activeTrip || viajeTelefonicoActivo) {
         let { status: fgStatus } = await Location.requestForegroundPermissionsAsync();
         if (fgStatus !== 'granted') {
-          Alert.alert('Error', 'Se requiere permiso de ubicación para trabajar');
+          notify('error', 'Se requiere permiso de ubicación para trabajar');
           return;
         }
 
@@ -743,18 +738,18 @@ export default function MainScreen({ route, navigation }) {
       if (data.success) {
         if (estado === 'aprobado') {
           setComprobanteAprobado(true);
-          Alert.alert('✅ Comprobante Aprobado', 'Se notificó al pasajero. Ya puedes salir a buscarlo.');
+          notify('success', 'Se notificó al pasajero. Ya puedes salir a buscarlo.', 'Comprobante Aprobado');
         } else {
           setComprobanteAprobado(false);
           setComprobanteRecibido(null);
-          Alert.alert('❌ Comprobante Rechazado', 'Se notificó al pasajero para que adjunte un comprobante válido.');
+          notify('warning', 'Se notificó al pasajero para que adjunte un comprobante válido.', 'Comprobante Rechazado');
         }
       } else {
-        Alert.alert('Error', data.error || 'No se pudo validar el comprobante');
+        notify('error', 'No se pudo validar el comprobante');
       }
     } catch (e) {
       console.error('Error al responder comprobante:', e);
-      Alert.alert('Error', 'Error de conexión');
+      notify('error', 'Error de conexión');
     } finally {
       setValidandoComprobante(false);
     }
@@ -774,7 +769,7 @@ export default function MainScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        Alert.alert('Éxito', '¡Viaje Aceptado! Dirígete al punto de partida.');
+        notify('success', '¡Viaje Aceptado! Dirígete al punto de partida.');
         setActiveTrip({
           ...data.viaje,
           metodo_pago: incomingRide.metodo_pago || data.viaje.metodo_pago,
@@ -788,10 +783,10 @@ export default function MainScreen({ route, navigation }) {
         setConfirmadoJubilado(false); // Resetear confirmación
         setIsOnline(false); // Pasa a ocupado
       } else {
-        Alert.alert('Error', 'Error al aceptar el viaje: ' + data.error);
+        notify('error', "No se pudo aceptar el viaje.");
       }
     } catch (error) {
-      Alert.alert('Error', 'Error de conexión');
+      notify('error', 'Error de conexión');
     }
     setIncomingRide(null);
   };
@@ -829,10 +824,10 @@ export default function MainScreen({ route, navigation }) {
       if (data.success) {
         setActiveTrip({ ...activeTrip, estado: 'en_viaje' });
       } else {
-        Alert.alert('Error', 'No se pudo empezar el recorrido');
+        notify('error', 'No se pudo empezar el recorrido');
       }
     } catch (err) {
-      Alert.alert('Error', 'Error de conexión');
+      notify('error', 'Error de conexión');
     }
   };
 
@@ -890,10 +885,7 @@ export default function MainScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        Alert.alert(
-          '✅ Viaje Finalizado', 
-          `Distancia: ${data.viaje.distancia_km.toFixed(2)} km\nMonto a Cobrar: $${data.viaje.monto_calculado}\nComisión Base: $${data.viaje.comision_admin}\n\nTu estado volvió automáticamente a LIBRE.`
-        );
+        notify('success', `Distancia: ${data.viaje.distancia_km.toFixed(2)} km\nMonto a Cobrar: $${data.viaje.monto_calculado}\nComisión Base: $${data.viaje.comision_admin}\n\nTu estado volvió automáticamente a LIBRE.`, 'Viaje Finalizado');
       }
     } catch (err) {
       console.error('Error al finalizar viaje:', err);
@@ -908,7 +900,7 @@ export default function MainScreen({ route, navigation }) {
 
   const cancelarViajeActivo = () => {
     if (!activeTrip) return;
-    Alert.alert(
+    showConfirmation(
       'Cancelar Viaje',
       '¿Estás seguro de que deseas cancelar este viaje? Volverás automáticamente al estado LIBRE.',
       [
@@ -917,6 +909,7 @@ export default function MainScreen({ route, navigation }) {
           text: 'Sí, cancelar viaje',
           style: 'destructive',
           onPress: async () => {
+            if (activeTripRef.current?.id !== activeTrip.id) return;
             try {
               if (esperaIntervalId) clearInterval(esperaIntervalId);
               await apiFetch(`${SOCKET_URL}/api/viajes/cancel`, {
@@ -939,7 +932,7 @@ export default function MainScreen({ route, navigation }) {
             setMinutosEspera(0);
             setEsperaIntervalId(null);
             setIsOnline(true); // Vuelve automáticamente a LIBRE
-            Alert.alert('Viaje Cancelado', 'El viaje fue cancelado y tu estado volvió automáticamente a LIBRE.');
+            notify('warning', 'El viaje fue cancelado y tu estado volvió automáticamente a LIBRE.', 'Viaje Cancelado');
           }
         }
       ]
@@ -984,7 +977,7 @@ export default function MainScreen({ route, navigation }) {
       console.log('Error al actualizar estado:', e);
     }
 
-    Alert.alert('✅ Viaje Finalizado', 'Viaje telefónico concluido con éxito.\nYa te encuentras LIBRE para nuevos viajes.');
+    notify('success', 'Viaje telefónico concluido con éxito.\nYa te encuentras LIBRE para nuevos viajes.', 'Viaje Finalizado');
   };
 
   const handleRequestManualClose = async () => {
@@ -997,13 +990,13 @@ export default function MainScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        Alert.alert('Solicitud enviada', 'Esperando que el operador fije el monto...');
+        notify('info', 'Esperando que el operador fije el monto...', 'Solicitud enviada');
         setActiveTrip({ ...activeTrip, requiere_cierre_manual: true });
       } else {
-        Alert.alert('Error', data.error || 'No se pudo solicitar el cierre manual');
+        notify('error', 'No se pudo solicitar el cierre manual');
       }
     } catch (err) {
-      Alert.alert('Error', 'Error de conexión');
+      notify('error', 'Error de conexión');
     }
   };
 
@@ -1011,7 +1004,7 @@ export default function MainScreen({ route, navigation }) {
     if (!socket) return;
     const handleRideFinished = (data) => {
       if (activeTrip && activeTrip.id === data.viaje_id) {
-        Alert.alert('Viaje Finalizado (Operador)', `Monto fijado: $${data.monto}`);
+        notify('success', `Monto fijado: $${data.monto}`, 'Viaje Finalizado (Operador)');
         setActiveTrip(null);
         setEnEspera(false);
         setMinutosEspera(0);
@@ -1035,10 +1028,10 @@ export default function MainScreen({ route, navigation }) {
       if (result.success) {
         setActiveTrip(previous => previous?.id === activeTrip.id ? { ...previous, llegada_confirmada_en: result.llegada } : previous);
       } else {
-        Alert.alert('Llegada', result.error || 'No se pudo confirmar la llegada.');
+        notify('error', 'No se pudo confirmar la llegada.', 'Llegada');
       }
     } catch {
-      Alert.alert('Llegada', 'Volvé a intentar al recuperar la conexión.');
+      notify('error', 'Volvé a intentar al recuperar la conexión.', 'Llegada');
     }
   }
 
@@ -1557,7 +1550,14 @@ export default function MainScreen({ route, navigation }) {
                     <TouchableOpacity accessibilityRole="button" onPress={() => void confirmarLlegada()} style={{ padding: 10 }}>
                       <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Confirmar llegada</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity accessibilityRole="button" onPress={() => { Alert.alert('Punto alternativo', '¿Acordaste con el pasajero encontrarse en este punto cercano?', [{ text: 'Volver', style: 'cancel' }, { text: 'Confirmar', onPress: () => void confirmarLlegada(true) }]); }} style={{ padding: 10 }}>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => {
+                      showConfirmation('Punto alternativo', '¿Acordaste con el pasajero encontrarse en este punto cercano?', [
+                        { text: 'Volver', style: 'cancel' },
+                        { text: 'Confirmar', onPress: () => {
+                          if (activeTripRef.current?.id === activeTrip.id) void confirmarLlegada(true);
+                        } },
+                      ]);
+                    }} style={{ padding: 10 }}>
                       <Text style={{ color: '#38bdf8', fontWeight: '700' }}>Punto acordado</Text>
                     </TouchableOpacity>
                   </View>

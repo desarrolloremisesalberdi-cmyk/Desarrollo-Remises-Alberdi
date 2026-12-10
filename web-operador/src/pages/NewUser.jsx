@@ -1,3 +1,4 @@
+import { notify } from '../feedback';
 import { apiFetch as authenticatedFetch } from '../session';
 import { API_URL } from '../config';
 import React, { useState } from 'react';
@@ -54,7 +55,7 @@ export default function NewUser() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (formData.clave !== formData.clave_repetir) {
-      alert('Las contraseñas no coinciden.');
+      notify('warning', 'Las contraseñas no coinciden.');
       return;
     }
     setLoading(true);
@@ -66,13 +67,13 @@ export default function NewUser() {
       });
       const data = await res.json();
       if (data.success) {
-        alert('Chofer registrado con éxito');
+        notify('success', 'Chofer registrado con éxito');
         navigate('/choferes');
       } else {
-        alert('Error: ' + data.error);
+        notify('error', "No se pudo registrar el chofer.");
       }
     } catch (err) {
-      alert('Error de conexión');
+      notify('error', 'Error de conexión');
     } finally {
       setLoading(false);
     }

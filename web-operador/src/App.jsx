@@ -1,3 +1,4 @@
+import { notify } from './feedback';
 import { attachSessionSocket, apiFetch, closeSession, keepSession, onSessionLost, sessionToken } from './session';
 import { API_URL } from './config';
 import React, { useState, useEffect } from 'react';
@@ -385,7 +386,7 @@ function Layout({ children }) {
 
   const handleForceClose = async () => {
     if (!montoManual || isNaN(montoManual)) {
-      alert("Ingrese un monto válido");
+      notify('warning', "Ingrese un monto válido");
       return;
     }
     try {
@@ -399,14 +400,14 @@ function Layout({ children }) {
       });
       const data = await response.json();
       if (data.success) {
-        alert("Viaje cerrado exitosamente");
+        notify('success', 'Viaje cerrado correctamente.');
         setManualCloseRequest(null);
         setMontoManual('');
       } else {
-        alert("Error: " + data.error);
+        notify('error', "No se pudo cerrar el viaje.");
       }
     } catch (err) {
-      alert("Error de conexión");
+      notify('error', "Error de conexión");
     }
   };
 

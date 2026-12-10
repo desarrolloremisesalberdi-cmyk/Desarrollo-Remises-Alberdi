@@ -1,3 +1,4 @@
+import { FeedbackHost } from './src/feedback';
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -19,7 +20,7 @@ class ErrorBoundary extends React.Component {
             Aviso de Inicialización
           </Text>
           <Text style={{ color: '#94a3b8', fontSize: 13, textAlign: 'center', marginBottom: 20 }}>
-            {String(this.state.error?.message || this.state.error || 'Ocurrió un error inesperado')}
+            No pudimos iniciar la aplicación. Intentá nuevamente.
           </Text>
           <TouchableOpacity 
             onPress={() => this.setState({ hasError: false, error: null })} 
@@ -40,6 +41,7 @@ export default function App() {
       <ErrorBoundary>
         <AppNavigator />
       </ErrorBoundary>
+      <FeedbackHost />
     </SafeAreaProvider>
   );
 }
