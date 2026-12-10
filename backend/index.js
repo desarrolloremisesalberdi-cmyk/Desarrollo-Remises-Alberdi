@@ -588,6 +588,12 @@ app.post('/api/viajes/reject', transactional(async (req, res) => {
 // Cambiar estado de chofer (Operador: Libre / Ocupado por Viaje Telefónico)
 app.post('/api/choferes/set-status', async (req, res) => {
   const { chofer_id, estado, origen } = req.body;
+  if (!driverPresenceStates.includes(estado)) {
+    return res.status(400).json({ success: false, error: 'Estado inválido' });
+  }
+  if (req.identity.role === 'chofer' && estado === 'ocupado') {
+    return res.status(403).json({ success: false, error: 'El estado ocupado requiere un viaje o una acción de la base' });
+  }
   try {
     const isOnline = estado === 'libre' || estado === 'ocupado';
     const result = await db.query(
@@ -1626,6 +1632,19 @@ app.get('/api/finanzas/chofer/:id', async (req, res) => {
 // Configuración de WebSockets para tiempo real
 const connectedDrivers = {}; // socket.id -> chofer_id
 const driverDisconnectTimers = {}; // chofer_id -> setTimeout timer
+const driverPresenceStates = ['libre', 'ocupado', 'inactivo'];
+
+// Los pulsos de ubicación no crean ni cierran una ocupación.
+const locationPresence = `
+  CASE
+    WHEN choferes.estado = 'deshabilitado' THEN 'deshabilitado'
+    WHEN choferes.estado = 'ocupado' OR EXISTS (
+      SELECT 1 FROM viajes v WHERE v.chofer_id = choferes.id
+        AND v.estado IN ('en_camino', 'en_curso', 'en_viaje')
+    ) THEN 'ocupado'
+    WHEN $2 = 'inactivo' THEN 'inactivo'
+    ELSE 'libre'
+  END`;
 
 io.on('connection', (socket) => {
   const { id, role } = socket.data.identity;
@@ -1643,9 +1662,8 @@ io.on('connection', (socket) => {
   }
 
   const own = data => !data.chofer_id || sameId(data.chofer_id, id);
-  const states = ['libre', 'ocupado', 'inactivo'];
   async function setStatus(driver, state) {
-    if (!validEntityId(driver) || !states.includes(state)) return false;
+    if (!validEntityId(driver) || !driverPresenceStates.includes(state)) return false;
     const online = state !== 'inactivo';
     const result = await db.query(
       'UPDATE choferes SET estado = $1, is_online = $2, ultima_conexion = now() WHERE id = $3',
@@ -1658,7 +1676,7 @@ io.on('connection', (socket) => {
   }
 
   handle('update_location', role === 'chofer', async data => {
-    if (!own(data) || !states.includes(data.estado)) return false;
+    if (!own(data) || !driverPresenceStates.includes(data.estado)) return false;
     const coordinates = data.lat != null && data.lng != null;
     const lat = coordinates ? Number(data.lat) : null;
     const lng = coordinates ? Number(data.lng) : null;
@@ -1667,27 +1685,37 @@ io.on('connection', (socket) => {
     delete driverDisconnectTimers[id];
     connectedDrivers[socket.id] = id;
     if (await hasRecoverySchema()) {
-      await db.query('UPDATE choferes SET estado = $2, is_online = $3, ultima_conexion = now() WHERE id = $1',
-        [id, data.estado, data.estado !== 'inactivo']);
+      await db.query(
+        `UPDATE choferes SET estado = ${locationPresence},
+           is_online = (${locationPresence}) IN ('libre', 'ocupado'), ultima_conexion = now() WHERE id = $1`,
+        [id, data.estado]);
       const captured = data.gps_timestamp;
       if (!coordinates || typeof captured !== 'number' || !Number.isFinite(captured) ||
           captured <= 0 || captured > Date.now() + 5000) return true;
       const updated = await db.query(
-        'UPDATE choferes SET lat = $2, lng = $3, gps_actualizado_en = $4 WHERE id = $1 AND (gps_actualizado_en IS NULL OR gps_actualizado_en < $4) RETURNING gps_actualizado_en',
+        `UPDATE choferes SET lat = $2, lng = $3, gps_actualizado_en = $4
+         WHERE id = $1 AND (gps_actualizado_en IS NULL OR gps_actualizado_en < $4)
+         RETURNING estado, is_online, gps_actualizado_en`,
         [id, lat, lng, new Date(captured)]);
-      if (updated.rowCount) await publishLocation({ chofer_id: id, estado: data.estado, isOnline: data.estado !== 'inactivo', lat, lng, gps_actualizado_en: updated.rows[0].gps_actualizado_en });
+      const driver = updated.rows[0];
+      if (driver) {
+        await publishLocation({ chofer_id: id, estado: driver.estado, isOnline: driver.is_online, lat, lng, gps_actualizado_en: driver.gps_actualizado_en });
+      }
       return true;
     }
-    await db.query(
-      'UPDATE choferes SET lat = COALESCE($1, lat), lng = COALESCE($2, lng), estado = $3, is_online = $4, ultima_conexion = now() WHERE id = $5',
-      [lat, lng, data.estado, data.estado !== 'inactivo', id]
+    const updated = await db.query(
+      `UPDATE choferes SET lat = COALESCE($3, lat), lng = COALESCE($4, lng), estado = ${locationPresence},
+         is_online = (${locationPresence}) IN ('libre', 'ocupado'), ultima_conexion = now()
+       WHERE id = $1 RETURNING estado, is_online`,
+      [id, data.estado, lat, lng]
     );
-    if (coordinates) await publishLocation({ chofer_id: id, estado: data.estado, isOnline: data.estado !== 'inactivo', lat, lng });
+    const driver = updated.rows[0];
+    if (coordinates && driver) await publishLocation({ chofer_id: id, estado: driver.estado, isOnline: driver.is_online, lat, lng });
     return true;
   });
   handle('manual_disconnect', role === 'chofer', async data => own(data) && await setStatus(id, 'inactivo'));
   handle('operator_set_driver_status', isOffice || role === 'chofer', data =>
-    isOffice ? setStatus(data.chofer_id, data.estado) : own(data) && setStatus(id, data.estado));
+    isOffice ? setStatus(data.chofer_id, data.estado) : own(data) && data.estado !== 'ocupado' && setStatus(id, data.estado));
   handle('toggle_espera', role === 'chofer', async data => {
     if (!validEntityId(data.viaje_id) || typeof data.en_espera !== 'boolean' || !Number.isFinite(data.minutos)) return false;
     const result = await db.query(
