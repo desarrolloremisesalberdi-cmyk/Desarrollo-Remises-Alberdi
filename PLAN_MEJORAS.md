@@ -712,6 +712,8 @@ Seguimiento de UX-01 · 2026-12-10. Corte realizado con la cuenta institucional 
 
 **Ajuste visual · 2026-12-10.** Se centró el diálogo de baja de chofer (OPE-06) y se adaptaron el ancho, el desplazamiento y los botones a pantallas pequeñas. Se conserva la reconfirmación de credenciales. Vite compiló y el diseño se comprobó con datos ficticios en Chrome a 360 × 640 y 1280 × 900.
 
+**Ajuste en producción · 2026-12-10.** Render confirmó `72f8cf2` en vivo en Operador y Seguimiento. La portada y la hoja de estilos nueva devolvieron HTTP 200 y el enlace directo de Seguimiento siguió respondiendo HTTP 200. Revisión anterior de Operador para reversión: `bbfab75`. [Despliegue de Render](https://dashboard.render.com/static/srv-daqqnbnavr4c73971ju0/deploys/dep-dcdartutlv9c73b8cgug).
+
 - **Mejora** · Unificar los avisos de Operador, Chofer, Pasajero y Seguimiento con toasts y diálogos de confirmación en castellano. Publicar en GitHub y actualizar los servicios de Render después de las pruebas. Generar APK firmadas de las dos apps.
 - **Prioridad** · P1
 - **Estado actual** · IMPLEMENTADO
