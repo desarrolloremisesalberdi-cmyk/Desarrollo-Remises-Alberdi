@@ -710,6 +710,8 @@ Seguimiento de UX-01 · 2026-12-10. Corte realizado con la cuenta institucional 
 
 ### UX-01
 
+**Ajuste visual · 2026-12-10.** Se centró el diálogo de baja de chofer (OPE-06) y se adaptaron el ancho, el desplazamiento y los botones a pantallas pequeñas. Se conserva la reconfirmación de credenciales. Vite compiló y el diseño se comprobó con datos ficticios en Chrome a 360 × 640 y 1280 × 900.
+
 - **Mejora** · Unificar los avisos de Operador, Chofer, Pasajero y Seguimiento con toasts y diálogos de confirmación en castellano. Publicar en GitHub y actualizar los servicios de Render después de las pruebas. Generar APK firmadas de las dos apps.
 - **Prioridad** · P1
 - **Estado actual** · IMPLEMENTADO

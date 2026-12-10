@@ -612,16 +612,56 @@ header h1 {
 }
 
 .driver-delete-dialog {
-  width: min(460px, calc(100% - 32px));
-  padding: 24px;
-  color: #f8fafc;
-  background: #1f2937;
-  border: 1px solid #4b5563;
+  color-scheme: dark;
+  inset: 0;
+  margin: auto;
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: clamp(16px, 4vw, 24px);
+  color: #f1f5f9;
+  background: #0f172a;
+  border: 1px solid #334155;
   border-radius: 16px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 45%);
 }
 
 .driver-delete-dialog::backdrop {
-  background: rgb(0 0 0 / 78%);
+  background: rgb(3 7 18 / 68%);
+}
+
+.driver-delete-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.driver-delete-icon {
+  flex: 0 0 auto;
+  padding: 8px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  color: #fca5a5;
+  background: #3b1e29;
+}
+
+.driver-delete-heading h2 {
+  font-size: 1.125rem;
+}
+
+.driver-delete-driver {
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+
+.driver-delete-description {
+  margin-bottom: 18px;
+  color: #cbd5e1;
+  font-size: .875rem;
+  line-height: 1.55;
 }
 
 .driver-delete-dialog form,
@@ -631,16 +671,41 @@ header h1 {
 }
 
 .driver-delete-dialog form {
-  gap: 16px;
+  gap: 14px;
+}
+
+.driver-delete-dialog label {
+  color: #cbd5e1;
+  font-size: .875rem;
 }
 
 .driver-delete-dialog input {
   width: 100%;
-  padding: 10px;
+  min-height: 44px;
+  padding: 9px 12px;
   color: inherit;
-  background: #111827;
-  border: 1px solid #6b7280;
-  border-radius: 6px;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  font-size: 1rem;
+}
+
+.driver-delete-dialog input:autofill {
+  box-shadow: 0 0 0 1000px #1e293b inset;
+  -webkit-text-fill-color: #f1f5f9;
+}
+
+.driver-delete-dialog :is(input, button):focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.driver-delete-error {
+  color: #fecaca;
+  background: #3b1e29;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: .875rem;
 }
 
 .driver-delete-actions {
@@ -648,6 +713,32 @@ header h1 {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.driver-delete-actions .btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  margin: 0;
+  background: #1e293b;
+  border: 1px solid #475569;
+  color: #f1f5f9;
+  font-size: .875rem;
+}
+
+.driver-delete-actions .btn-danger {
+  background: #b91c1c;
+  border-color: #ef4444;
+  color: #fff;
+}
+
+.driver-delete-actions .btn-danger:hover:not(:disabled) {
+  background: #991b1b;
+}
+
+@media (max-width: 400px) {
+  .driver-delete-actions .btn {
+    flex: 1 1 100%;
+  }
 }
 
 /* Custom Scrollbar for Dark Mode */

@@ -578,11 +578,19 @@ export default function Drivers() {
 
       {driverToDelete && (
         <dialog ref={deleteDialog} className="driver-delete-dialog" aria-labelledby="driver-delete-title"
+          aria-describedby="driver-delete-driver driver-delete-description"
           onCancel={event => { if (deleting) event.preventDefault(); }}
           onClose={() => setDriverToDelete(null)}>
-          <h2 id="driver-delete-title">Eliminar chofer</h2>
-          <p><strong>{driverToDelete.nombreCompleto} · Móvil #{driverToDelete.movilStr}</strong></p>
-          <p>La cuenta se elimina definitivamente. Los viajes cerrados conservan sus importes y quedan desvinculados de esta cuenta.</p>
+          <div className="driver-delete-heading">
+            <AlertTriangle className="driver-delete-icon" aria-hidden="true" />
+            <h2 id="driver-delete-title">Eliminar chofer</h2>
+          </div>
+          <p id="driver-delete-driver" className="driver-delete-driver">
+            {driverToDelete.nombreCompleto} · Móvil #{driverToDelete.movilStr}
+          </p>
+          <p id="driver-delete-description" className="driver-delete-description">
+            La baja es definitiva. Los viajes cerrados y sus importes se conservan sin el vínculo con esta cuenta.
+          </p>
           <form onSubmit={deleteDriver}>
             <label>Usuario del operador
               <input name="identificador" autoComplete="username" required maxLength={255} disabled={deleting} />
@@ -590,7 +598,7 @@ export default function Drivers() {
             <label>Contraseña del operador
               <input name="clave" type="password" autoComplete="current-password" required disabled={deleting} />
             </label>
-            {deleteError && <p role="alert">{deleteError}</p>}
+            {deleteError && <p className="driver-delete-error" role="alert">{deleteError}</p>}
             <div className="driver-delete-actions">
               <button type="button" className="btn" disabled={deleting} onClick={() => deleteDialog.current?.close()}>Cancelar</button>
               <button type="submit" className="btn btn-danger" disabled={deleting}>
