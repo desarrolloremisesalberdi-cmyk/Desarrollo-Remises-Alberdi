@@ -693,6 +693,8 @@ La [propuesta PWA del pasajero](pruebas/pru-01/PWA-PASAJERO.md) queda como ampli
 
 ### DEP-04
 
+La publicación de UX-01 sigue pendiente. Se comprobó la disponibilidad del backend y de las tres interfaces web enlazadas desde la portada. El corte de avisos requiere prueba autenticada en dos teléfonos, verificación de la cuenta y los servicios en Render y una ventana sin viajes activos.
+
 - **Mejora** · Actualizar directamente la infraestructura existente de Radio Taxis Alberdi en GitHub, Supabase y Render. Conservar el padrón, IDs, accesos, datos personales, vehículos y documentación de los choferes y preservar pasajeros y operadores. Desplegar las mejoras de V2 con almacenamiento persistente, OSRM, mapas, Socket.IO, seguimiento, cobertura de 100 km y publicidad. Entregar APK y AAB release firmadas con los paquetes de distribución en VERSION_ONLINE y hacer un corte reversible sin viajes activos para probar Chofer, Pasajero y Operador. La publicación en Google Play se pospone a PLAY-03.
 - **Prioridad** · P0
 - **Estado actual** · IMPLEMENTADO
@@ -716,4 +718,5 @@ La [propuesta PWA del pasajero](pruebas/pru-01/PWA-PASAJERO.md) queda como ampli
 - **Criterios de aceptación** · Toasts diferenciados, éxitos temporales, errores importantes persistentes y confirmación explícita de acciones críticas. Uso con teclado y pantallas pequeñas. Textos del cliente sin respuestas internas. Viajes, mapa y navegación operan mientras se muestran avisos. GitHub y Render quedan actualizados, con APK que conservan los paquetes y las firmas.
 - **Pruebas necesarias** · Auditoría estática, compilación del panel y de las apps web y Android, verificación de toasts y diálogos en escritorio y móvil, regresión de cancelación, cierre, mapas, navegación, conexiones interrumpidas y segundo plano, firma e instalación sobre la versión anterior.
 - **Resultado de las pruebas** · Vite y Expo web y Android con Hermes en Windows. Chrome pasó a dos tamaños y con seguimiento simulado. Gradle, firma original y actualización en emulador correctos para Chofer 6 y Pasajero 8. Pendientes un viaje real con GPS, navegación y avisos en segundo plano y el despliegue. Evidencia en [AVISOS.md](pruebas/pru-01/AVISOS.md).
+- **Seguimiento de publicación** · Render respondió en HTTPS y Engine.IO 4, mantuvo el control de sesión y devolvió el 404 previsto para seguimiento sin token. La revisión de las APK respecto de main conserva rutas y solicitudes. La prueba autenticada y el corte siguen pendientes. GitHub main se observó en `84b2f96`; la publicación de `alberdi-v2-avisos` depende de una sesión institucional verificable. Procedimiento en [AVISOS-PUBLICACION.md](pruebas/pru-01/AVISOS-PUBLICACION.md).
 - **Última actualización** · 2026-12-10
