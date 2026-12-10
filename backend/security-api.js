@@ -19,7 +19,7 @@ function readBrowserToken(req) {
     .exec(req.get('cookie') || '')?.[1];
 }
 
-function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, logger = console }) {
+function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, removeDriver, logger = console }) {
   const attempts = new Map();
   const fallback = bcrypt.hashSync(require('node:crypto').randomBytes(32).toString('hex'), 10);
 
@@ -80,6 +80,24 @@ function installSecurityApi(app, { db, bcrypt, sessions, links, operatorOrigin, 
     // Express propagates errors from async middleware to the scoped error handler.
     return [sessions.requireRole(...allowed), run(handler)];
   }
+
+  app.post('/api/seguridad/choferes/:id/eliminar', ...protectedRoute(['operador', 'administrador'], async (req, res) => {
+    if (!validEntityId(req.params.id)) return res.status(404).json(missing);
+    const { identificador, clave } = req.body || {};
+    const denied = { success: false, error: 'Ingresá el usuario y la contraseña de la sesión actual.' };
+    if (typeof identificador !== 'string' || !identificador.trim() || identificador.length > 255 ||
+        typeof clave !== 'string' || !clave || Buffer.byteLength(clave) > 72) {
+      return res.status(403).json(denied);
+    }
+    if (!allowLogin('eliminar-chofer:' + req.identity.id)) {
+      return res.status(429).json({ success: false, error: 'Demasiados intentos. Volvé a intentar en unos minutos.' });
+    }
+    const { rows } = await db.query(loginQueries.operador, [identificador.trim()]);
+    const account = rows.length === 1 ? rows[0] : null;
+    const match = await bcrypt.compare(clave, account?.clave || fallback);
+    if (!account || !match || String(account.id) !== String(req.identity.id)) return res.status(403).json(denied);
+    return removeDriver(req, res);
+  }));
 
   app.post('/api/seguridad/navegador-operador', run(async (req, res) => {
     if (!operatorOrigin || req.get('origin') !== operatorOrigin) return res.status(403).json({ success: false });

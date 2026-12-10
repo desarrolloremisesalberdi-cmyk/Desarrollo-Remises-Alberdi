@@ -611,6 +611,45 @@ header h1 {
   background: rgba(239, 68, 68, 0.1);
 }
 
+.driver-delete-dialog {
+  width: min(460px, calc(100% - 32px));
+  padding: 24px;
+  color: #f8fafc;
+  background: #1f2937;
+  border: 1px solid #4b5563;
+  border-radius: 16px;
+}
+
+.driver-delete-dialog::backdrop {
+  background: rgb(0 0 0 / 78%);
+}
+
+.driver-delete-dialog form,
+.driver-delete-dialog label {
+  display: grid;
+  gap: 8px;
+}
+
+.driver-delete-dialog form {
+  gap: 16px;
+}
+
+.driver-delete-dialog input {
+  width: 100%;
+  padding: 10px;
+  color: inherit;
+  background: #111827;
+  border: 1px solid #6b7280;
+  border-radius: 6px;
+}
+
+.driver-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Custom Scrollbar for Dark Mode */
 ::-webkit-scrollbar {
   width: 8px;

@@ -98,11 +98,20 @@ const io = new Server(server, {
 const { createSessions, bearerToken, tokenDigest } = require('./session-store');
 const { createTrackingLinks } = require('./tracking-links');
 const { installSecurityApi } = require('./security-api');
-const sessions = createSessions(db, digest => {
+function disconnectSession(digest) {
   io.in('sesion:' + digest).disconnectSockets(true);
   io.of('/seguridad').in('sesion:' + digest).disconnectSockets(true);
+}
+const sessions = createSessions(db, disconnectSession);
+const { createDriverRemoval } = require('./driver-removal');
+const removeDriver = createDriverRemoval({
+  db, transactional, afterCommit,
+  disconnect: (id, digests) => {
+    for (const digest of digests) disconnectSession(digest.token_digest);
+    emitOperational('driver_disconnected', { chofer_id: id });
+  }
 });
-installSecurityApi(app, { db, bcrypt, sessions, operatorOrigin, links: createTrackingLinks(db, findRoute) });
+installSecurityApi(app, { db, bcrypt, sessions, operatorOrigin, removeDriver, links: createTrackingLinks(db, findRoute) });
 const expoPushEnabled = mode === 'production' && Boolean(env.ALBERDI_EXPO_PUSH_ACCESS_TOKEN && env.ALBERDI_PUSH_KEY);
 const pushDevices = (mode === 'test' || expoPushEnabled) && env.ALBERDI_PUSH_KEY &&
   require('./push-device-store').createPushDeviceStore(db, env.ALBERDI_PUSH_KEY);

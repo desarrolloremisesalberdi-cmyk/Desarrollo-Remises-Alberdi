@@ -31,6 +31,45 @@ export default function Drivers() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [driverToDelete, setDriverToDelete] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const deleteDialog = React.useRef(null);
+
+  React.useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (driverToDelete && dialog && !dialog.open) dialog.showModal();
+  }, [driverToDelete]);
+
+  async function deleteDriver(event) {
+    event.preventDefault();
+    if (!driverToDelete || deleting) return;
+    const form = event.currentTarget;
+    const credentials = new FormData(form);
+    const id = driverToDelete.id;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const response = await apiFetch(`/api/seguridad/choferes/${encodeURIComponent(id)}/eliminar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identificador: credentials.get('identificador'), clave: credentials.get('clave') }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        setDeleteError(result.error || 'No se pudo eliminar el chofer.');
+        return;
+      }
+      setDriversList(previous => previous.filter(driver => driver.id !== id));
+      setSelectedDriver(previous => previous?.id === id ? null : previous);
+      deleteDialog.current?.close();
+    } catch {
+      setDeleteError('No se pudo confirmar la eliminación. Actualizá el padrón antes de volver a intentar.');
+    } finally {
+      form.elements.namedItem('clave').value = '';
+      setDeleting(false);
+    }
+  }
 
   const navigate = useNavigate();
 
@@ -517,6 +556,12 @@ export default function Drivers() {
                 >
                   {selectedDriver.suspendido ? 'Habilitar Chofer' : 'Suspender Chofer'}
                 </button>
+                <button type="button" className="btn btn-danger" onClick={() => {
+                  setDeleteError('');
+                  setDriverToDelete(selectedDriver);
+                }}>
+                  Eliminar chofer
+                </button>
               </div>
             </div>
           ) : (
@@ -526,6 +571,31 @@ export default function Drivers() {
           )}
         </div>
       </div>
+
+      {driverToDelete && (
+        <dialog ref={deleteDialog} className="driver-delete-dialog" aria-labelledby="driver-delete-title"
+          onCancel={event => { if (deleting) event.preventDefault(); }}
+          onClose={() => setDriverToDelete(null)}>
+          <h2 id="driver-delete-title">Eliminar chofer</h2>
+          <p><strong>{driverToDelete.nombreCompleto} · Móvil #{driverToDelete.movilStr}</strong></p>
+          <p>La cuenta se elimina definitivamente. Los viajes cerrados conservan sus importes y quedan desvinculados de esta cuenta.</p>
+          <form onSubmit={deleteDriver}>
+            <label>Usuario del operador
+              <input name="identificador" autoComplete="username" required maxLength={255} disabled={deleting} />
+            </label>
+            <label>Contraseña del operador
+              <input name="clave" type="password" autoComplete="current-password" required disabled={deleting} />
+            </label>
+            {deleteError && <p role="alert">{deleteError}</p>}
+            <div className="driver-delete-actions">
+              <button type="button" className="btn" disabled={deleting} onClick={() => deleteDialog.current?.close()}>Cancelar</button>
+              <button type="submit" className="btn btn-danger" disabled={deleting}>
+                {deleting ? 'Eliminando…' : 'Confirmar eliminación'}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
 
       {/* ================= MODAL: CONSULTAR DATOS COMPLETOS Y FOTOS ================= */}
       {viewingDriver && (
