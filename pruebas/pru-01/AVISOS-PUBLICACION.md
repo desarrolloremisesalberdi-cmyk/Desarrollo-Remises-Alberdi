@@ -22,3 +22,17 @@ Las tres interfaces enlazadas desde la portada de Alberdi también respondieron 
 La rama se puede respaldar en GitHub por separado de producción. Antes de desplegar, verificar en cada servicio la cuenta institucional, el nombre del servicio, el repositorio y el commit conectado. Registrar los despliegues activos para poder revertirlos. Continuar tras la prueba de teléfonos y en una ventana sin viajes activos, coordinada con la base. Publicar la revisión comprobada en los servicios que sirven las interfaces modificadas. Este cambio no requiere desplegar el backend ni ejecutar migraciones.
 
 Después del despliegue comprobar que cada servicio muestra la revisión prevista, que el panel abre con la sesión institucional y que el portal responde a un enlace de seguimiento válido de prueba. Confirmar toasts y confirmaciones en los servicios actualizados. Si aparecen fallos de acceso, seguimiento, notificación o viaje, revertir el servicio afectado al despliegue previamente registrado.
+
+## Resultado del corte · 2026-12-10
+
+| Sitio | En vivo | Revisión anterior |
+| --- | --- | --- |
+| Operador y Seguimiento | [`bbfab75`](https://dashboard.render.com/static/srv-daqqnbnavr4c73971ju0/deploys/dep-dcdaetl6e07s73ethkf0) | `84b2f96` |
+| Chofer web | [`bbfab75`](https://dashboard.render.com/static/srv-daqqmndg1s2s73ejgtgg/deploys/dep-dcdagv6tlv9c73b783ag) | `f01b56a` |
+| Pasajero web | [`870bef7`](https://dashboard.render.com/static/srv-daqqlk7avr4c7396qfdg/deploys/dep-dcdaj73ncjis73a96j50) | `f01b56a` |
+
+El propietario autorizó el corte con la prueba física pendiente y confirmó que no había viajes pendientes. La revisión se desplegó manualmente y Render desactivó Auto-Deploy en los tres sitios. El backend quedó en su despliegue vigente.
+
+Se canceló antes de su publicación un intento de Pasajero que seleccionó `main`. El intento con `bbfab75` falló por una dependencia ausente en GitHub. `870bef7` agregó el componente de atribución y los archivos existentes de búsqueda aproximada de Casilda. La exportación web local y el nuevo build de Render pasaron. Los datos de direcciones proceden de OpenStreetMap y se distribuyen bajo ODbL. [Atribución y licencia](https://www.openstreetmap.org/copyright).
+
+En Operador se configuró la regla Rewrite de `/track/*` a `/index.html`. La ruta directa devolvió HTTP 200 y un enlace sin token mostró el aviso de enlace inválido con opción de cierre. Las tres portadas y sus bundles respondieron HTTP 200. Los tres bundles contienen la interfaz nueva de avisos. Queda pendiente comprobar un enlace vigente durante el viaje de prueba.
