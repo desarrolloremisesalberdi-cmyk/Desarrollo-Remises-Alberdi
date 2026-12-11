@@ -311,19 +311,20 @@ app.post('/api/users/login', async (req, res) => {
   }
 });
 
-// Recuperar contraseña (Generar Token y enviar correo o fallback directo)
+// Recuperación de contraseña por el transporte configurado.
 const { installRecovery } = require('./password-recovery');
+const recoveryMail = require('./recovery-mail').createRecoveryMail({ env, smtp: transporter });
 const recoveryKey = /^[a-f0-9]{64}$/i.test(env.PASSWORD_RESET_KEY || '')
   ? Buffer.from(env.PASSWORD_RESET_KEY, 'hex') : null;
+if (!recoveryKey || !recoveryMail.send) {
+  console.warn('Recuperación: envío deshabilitado', recoveryMail.provider, recoveryKey ? 'clave configurada' : 'falta clave');
+} else {
+  console.info('Recuperación: transporte configurado', recoveryMail.provider);
+}
 installRecovery(app, {
   db, bcrypt, key: recoveryKey,
   revokeSessions: id => sessions.revokeOwner('pasajero', id),
-  deliver: transporter && ((email, token) => transporter.sendMail({
-    from: transporter.options.auth.user,
-    to: email,
-    subject: 'Recuperación de contraseña - Taxis Alberdi',
-    text: 'Tu código de recuperación es: ' + token
-  }))
+  deliver: recoveryMail.send
 });
 
 app.get('/api/choferes/cercanos', async (req, res) => {
