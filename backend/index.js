@@ -268,10 +268,13 @@ app.post('/api/users/register', async (req, res) => {
   }
   try {
     // 1. Verificar si ya existe el DNI o Email
-    const existing = await db.query('SELECT id FROM usuarios WHERE dni = $1 OR lower(email) = lower($2) LIMIT 1', [dni.trim(), email.trim()]);
-    if (existing.rows.length > 0) {
-      return reject(400, 'PASSENGER_EXISTS', 'El DNI o el correo ya están registrados.');
-    }
+    const { rows: [conflicts] } = await db.query(
+      'SELECT EXISTS (SELECT 1 FROM usuarios WHERE dni = $1) AS dni, EXISTS (SELECT 1 FROM usuarios WHERE lower(email) = lower($2)) AS email',
+      [dni.trim(), email.trim()]
+    );
+    if (conflicts.dni && conflicts.email) return reject(400, 'PASSENGER_EXISTS', 'El DNI y el correo electrónico ya están registrados.');
+    if (conflicts.dni) return reject(400, 'DNI_EXISTS', 'El DNI ya está registrado.');
+    if (conflicts.email) return reject(400, 'EMAIL_EXISTS', 'El correo electrónico ya está registrado.');
 
     // 2. Hashear la contraseña
     const saltRounds = 10;
