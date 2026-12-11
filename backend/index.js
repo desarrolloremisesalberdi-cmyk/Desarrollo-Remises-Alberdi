@@ -86,6 +86,14 @@ app.use(cors((req, callback) => {
   });
 }));
 
+app.use('/api/users/register', (req, res, next) => {
+  if (req.method === 'POST') {
+    res.once('finish', () => {
+      console.info('Registro de pasajero:', res.statusCode, res.locals.registrationCode || 'HTTP');
+    });
+  }
+  next();
+});
 app.use(express.json({ limit: '50mb' }));
 
 const io = new Server(server, {
@@ -248,12 +256,21 @@ app.use('/api/maps', require('./maps-lookup').createMapsLookup());
 
 // Registro de Pasajero
 app.post('/api/users/register', async (req, res) => {
-  const { nombre, apellido, dni, telefono, email, clave, foto_base64 } = req.body;
+  const { nombre, apellido, dni, telefono, email, clave, foto_base64 } = req.body || {};
+  const reject = (status, code, error) => {
+    res.locals.registrationCode = code;
+    return res.status(status).json({ success: false, error, code });
+  };
+  const fields = [[nombre, 100], [apellido, 100], [dni, 20], [telefono, 50], [email, 255]];
+  if (fields.some(([value, limit]) => typeof value !== 'string' || !value.trim() || [...value].length > limit)
+      || typeof clave !== 'string' || !clave) {
+    return reject(400, 'INVALID_FIELDS', 'Revisá que todos los campos estén completos y dentro del largo permitido.');
+  }
   try {
     // 1. Verificar si ya existe el DNI o Email
-    const existing = await db.query('SELECT id FROM usuarios WHERE dni = $1 OR email = $2', [dni, email]);
+    const existing = await db.query('SELECT id FROM usuarios WHERE dni = $1 OR lower(email) = lower($2) LIMIT 1', [dni.trim(), email.trim()]);
     if (existing.rows.length > 0) {
-      return res.status(400).json({ success: false, error: 'El DNI o Email ya están registrados.' });
+      return reject(400, 'PASSENGER_EXISTS', 'El DNI o el correo ya están registrados.');
     }
 
     // 2. Hashear la contraseña
@@ -266,7 +283,7 @@ app.post('/api/users/register', async (req, res) => {
     // 4. Guardar en Base de Datos
     const newUser = await db.query(
       'INSERT INTO usuarios (nombre, apellido, dni, telefono, email, clave, dni_foto_url) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, nombre, apellido, dni, telefono, email, es_jubilado',
-      [nombre, apellido, dni, telefono, email, hashedPassword, dni_foto_url]
+      [nombre.trim(), apellido.trim(), dni.trim(), telefono.trim(), email.trim(), hashedPassword, dni_foto_url]
     );
 
     const user = newUser.rows[0];
@@ -274,11 +291,10 @@ app.post('/api/users/register', async (req, res) => {
     res.json({ success: true, user, message: 'Usuario registrado exitosamente.' });
   } catch (error) {
     if (error.status === 400 || error.status === 503) {
-      console.warn('Registro de pasajero: foto rechazada', error.status);
-      return res.status(error.status).json({ success: false, error: error.message });
+      return reject(error.status, error.code === 'PHOTO_TOO_LARGE' ? error.code : 'PHOTO_INVALID', error.message);
     }
     logBackendError('Error al registrar usuario:', error);
-    res.status(500).json({ success: false, error: 'Error interno del servidor.' });
+    return res.status(500).json({ success: false, error: 'El servidor no pudo crear la cuenta.', code: 'REGISTRATION_UNAVAILABLE' });
   }
 });
 

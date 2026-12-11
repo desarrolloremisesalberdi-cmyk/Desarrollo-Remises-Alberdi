@@ -37,7 +37,15 @@ function normalizePassengerPhoto(value) {
     if (payload.startsWith('iVBORw0KGgo')) photo = 'data:image/png;base64,' + payload;
     if (payload.startsWith('UklGR')) photo = 'data:image/webp;base64,' + payload;
   }
-  decodeImage(photo);
+  if (typeof photo === 'string' && photo.length > Math.ceil(maxBytes / 3) * 4 + 32) {
+    throw Object.assign(new Error('La foto del DNI supera los 5 MB.'), { status: 400, code: 'PHOTO_TOO_LARGE' });
+  }
+  try {
+    decodeImage(photo);
+  } catch (error) {
+    if (error.status === 400) error.code = 'PHOTO_INVALID';
+    throw error;
+  }
   return photo;
 }
 
