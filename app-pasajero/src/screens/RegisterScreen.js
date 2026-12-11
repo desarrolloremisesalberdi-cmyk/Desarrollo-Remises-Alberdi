@@ -5,6 +5,15 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Image, Keyboard } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
+const registrationErrors = {
+  PASSENGER_EXISTS: 'El DNI o el correo electrónico ya están registrados. Podés iniciar sesión o recuperar tu contraseña.',
+  DNI_EXISTS: 'El DNI ya está registrado. Si ya tenés una cuenta, iniciá sesión o recuperá tu contraseña.',
+  EMAIL_EXISTS: 'El correo electrónico ya está registrado. Iniciá sesión o recuperá tu contraseña.',
+  PHOTO_TOO_LARGE: 'La foto supera los 5 MB. Elegí una imagen más liviana.',
+  PHOTO_INVALID: 'No pudimos leer la foto del DNI. Elegí otra imagen JPG, PNG o WebP.',
+  INVALID_FIELDS: 'Revisá los datos del formulario e intentá de nuevo.',
+  REGISTRATION_UNAVAILABLE: 'El servidor no pudo crear la cuenta. Intentá de nuevo en unos minutos.',
+};
 
 export default function RegisterScreen({ navigation }) {
   const [errorMessage, setErrorMessage] = useState('');
@@ -19,31 +28,54 @@ export default function RegisterScreen({ navigation }) {
   const theme = isDarkMode ? darkTheme : lightTheme;
 
   const handlePickImage = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    
-    if (permissionResult.granted === false) {
-      notify('warning', "Necesitamos permisos para acceder a tus fotos.");
-      return;
-    }
+    setErrorMessage('');
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        setErrorMessage('Permití el acceso a tus fotos para adjuntar el frente del DNI.');
+        return;
+      }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      quality: 0.5,
-      base64: true
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.5,
+        base64: true,
+      });
 
-    if (!result.canceled) {
-      setFotoUri(result.assets[0].uri);
-      setFotoBase64(`data:image/jpeg;base64,${result.assets[0].base64}`);
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (!asset?.base64 || asset.base64.length > Math.ceil(5 * 1024 * 1024 / 3) * 4) {
+        setFotoUri(null);
+        setFotoBase64(null);
+        setErrorMessage(asset?.base64 ? registrationErrors.PHOTO_TOO_LARGE : registrationErrors.PHOTO_INVALID);
+        return;
+      }
+      setFotoUri(asset.uri);
+      setFotoBase64(`data:image/jpeg;base64,${asset.base64}`);
+    } catch {
+      setErrorMessage('No pudimos abrir tus fotos. Volvé a intentar o elegí otra imagen.');
     }
   };
 
   const handleRegister = async () => {
     Keyboard.dismiss();
     setErrorMessage('');
-    if (!form.nombre || !form.apellido || !form.dni || !form.telefono || !form.email || !form.clave) {
-      setErrorMessage('Por favor, completa todos los campos.');
+    const nombre = form.nombre.trim();
+    const apellido = form.apellido.trim();
+    const dni = form.dni.trim();
+    const telefono = form.telefono.trim();
+    const email = form.email.trim();
+    if (!nombre || !apellido || !dni || !telefono || !email || !form.clave) {
+      setErrorMessage('Completá todos los campos para crear tu cuenta.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255) {
+      setErrorMessage('Ingresá un correo electrónico válido.');
+      return;
+    }
+    if (nombre.length > 100 || apellido.length > 100 || dni.length > 20 || telefono.length > 50) {
+      setErrorMessage('Revisá el largo del nombre, apellido, DNI o teléfono.');
       return;
     }
     if (form.clave !== form.repetirClave) {
@@ -61,22 +93,30 @@ export default function RegisterScreen({ navigation }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          nombre: form.nombre,
-          apellido: form.apellido,
-          dni: form.dni,
-          telefono: form.telefono,
-          email: form.email,
+          nombre,
+          apellido,
+          dni,
+          telefono,
+          email,
           clave: form.clave,
           foto_base64: fotoBase64
         }),
       });
 
-      const data = await response.json();
-      if (data.success) {
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.success === true) {
         notify('success', 'Cuenta creada. Ya podés iniciar sesión.');
         navigation.goBack();
       } else {
-        setErrorMessage('Error al registrar.');
+        const message = Object.hasOwn(registrationErrors, data?.code) ? registrationErrors[data.code] : null;
+        if (message) setErrorMessage(message);
+        else if (response.status === 409 || data?.error === 'El DNI o Email ya están registrados.') {
+          setErrorMessage(registrationErrors.PASSENGER_EXISTS);
+        } else if (response.status === 413) setErrorMessage(registrationErrors.PHOTO_TOO_LARGE);
+        else if (data?.error === 'Imagen inválida o superior a 5 MiB.') {
+          setErrorMessage('No pudimos usar la foto. Elegí un JPG, PNG o WebP de hasta 5 MB.');
+        } else if (response.status === 400) setErrorMessage(registrationErrors.INVALID_FIELDS);
+        else setErrorMessage(registrationErrors.REGISTRATION_UNAVAILABLE);
       }
     } catch (error) {
       setErrorMessage('Error de conexión con el servidor.');
