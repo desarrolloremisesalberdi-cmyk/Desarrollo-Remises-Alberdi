@@ -164,7 +164,7 @@ installOperationalAccess(app, { db, sessions });
 require('./advertisements').installAdvertisements(app, db, validId);
 
 const { resolve: resolvePath } = require('node:path');
-const { createPrivateAttachments, localAttachmentStore, documentFields, decodeImage } = require('./private-attachments');
+const { createPrivateAttachments, localAttachmentStore, documentFields, decodeImage, normalizePassengerPhoto } = require('./private-attachments');
 const attachments = createPrivateAttachments({
   db,
   store: mode === 'test' && localAttachmentStore(resolvePath(__dirname, '../.env.pg-local/private-attachments')),
@@ -261,8 +261,7 @@ app.post('/api/users/register', async (req, res) => {
     const hashedPassword = await bcrypt.hash(clave, saltRounds);
 
     // 3. Conservar el formato histórico y guardar la foto junto con el alta.
-    const dni_foto_url = foto_base64 == null || foto_base64 === '' ? null : foto_base64;
-    if (dni_foto_url !== null) decodeImage(dni_foto_url);
+    const dni_foto_url = normalizePassengerPhoto(foto_base64);
 
     // 4. Guardar en Base de Datos
     const newUser = await db.query(
@@ -274,7 +273,10 @@ app.post('/api/users/register', async (req, res) => {
 
     res.json({ success: true, user, message: 'Usuario registrado exitosamente.' });
   } catch (error) {
-    if (error.status === 400 || error.status === 503) return res.status(error.status).json({ success: false, error: error.message });
+    if (error.status === 400 || error.status === 503) {
+      console.warn('Registro de pasajero: foto rechazada', error.status);
+      return res.status(error.status).json({ success: false, error: error.message });
+    }
     logBackendError('Error al registrar usuario:', error);
     res.status(500).json({ success: false, error: 'Error interno del servidor.' });
   }

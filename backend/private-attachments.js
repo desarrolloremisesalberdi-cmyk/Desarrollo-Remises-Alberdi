@@ -28,6 +28,19 @@ function decodeImage(value) {
   return { type, bytes };
 }
 
+function normalizePassengerPhoto(value) {
+  if (value == null || value === '') return null;
+  // Older Passenger APKs label every image picked from Android as JPEG.
+  let photo = value;
+  if (typeof photo === 'string' && photo.startsWith('data:image/jpeg;base64,')) {
+    const payload = photo.slice('data:image/jpeg;base64,'.length);
+    if (payload.startsWith('iVBORw0KGgo')) photo = 'data:image/png;base64,' + payload;
+    if (payload.startsWith('UklGR')) photo = 'data:image/webp;base64,' + payload;
+  }
+  decodeImage(photo);
+  return photo;
+}
+
 // Provider contract: immutable random object names, bounded read, no filesystem URLs.
 function localAttachmentStore(directory) {
   async function root() {
@@ -103,4 +116,4 @@ function createPrivateAttachments({ db, store, clock = Date.now, lifetime = 90_0
   return { save, grant, read };
 }
 
-module.exports = { createPrivateAttachments, localAttachmentStore, documentFields, decodeImage };
+module.exports = { createPrivateAttachments, localAttachmentStore, documentFields, decodeImage, normalizePassengerPhoto };

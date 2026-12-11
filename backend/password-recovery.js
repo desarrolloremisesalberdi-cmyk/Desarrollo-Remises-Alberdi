@@ -7,12 +7,23 @@ const invalid = { success: false, error: 'Código incorrecto o vencido.' };
 
 function decode(value) {
   const match = /^v1:(\d{13}):([0-5]):([a-f0-9]{64})$/.exec(value || '');
-  if (!match) return null;
-  return { expiry: Number(match[1]), attempts: Number(match[2]), digest: match[3] };
+  if (match) return { expiry: Number(match[1]), attempts: Number(match[2]), digest: match[3] };
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{50}$/.test(value)) return null;
+  const packed = Buffer.from(value, 'base64url');
+  if (packed.toString('base64url') !== value) return null;
+  const header = packed.readUIntBE(0, 5);
+  const attempts = header % 8;
+  if (attempts > maxAttempts) return null;
+  return { expiry: Math.floor(header / 8) * 1000, attempts, digest: packed.subarray(5).toString('hex') };
 }
 
 function encode({ expiry, attempts, digest }) {
-  return `v1:${expiry}:${attempts}:${digest}`;
+  // Five bytes hold the expiry in Unix seconds and the remaining attempts.
+  // With the full 32-byte HMAC this takes 50 characters in PostgreSQL.
+  const packed = Buffer.alloc(37);
+  packed.writeUIntBE(Math.ceil(expiry / 1000) * 8 + attempts, 0, 5);
+  packed.write(digest, 5, 'hex');
+  return packed.toString('base64url');
 }
 
 function installRecovery(app, { db, bcrypt, key, deliver, revokeSessions, clock = Date.now, code = () => String(randomInt(100000, 1000000)) }) {
@@ -63,9 +74,19 @@ function installRecovery(app, { db, bcrypt, key, deliver, revokeSessions, clock 
       const token = code();
       const state = { expiry: now + lifetime, attempts: maxAttempts, digest: digestOf(user.id, token) };
       if ((await compareAndSet(user.id, user.reset_token, encode(state))).rowCount === 1) {
-        await deliver(email, token);
+        try {
+          await deliver(email, token);
+          console.info('Recuperación: solicitud de correo aceptada por el transporte.');
+        } catch (error) {
+          const stage = ['gmail_oauth', 'gmail_send'].includes(error.mailStage) ? error.mailStage : 'transporte';
+          const status = Number.isInteger(error.httpStatus) ? error.httpStatus : 'ERROR';
+          console.error('Recuperación: envío fallido', stage, status);
+        }
       }
-    })().catch(() => console.error('No se pudo procesar una solicitud de recuperación'));
+    })().catch(error => {
+      const code = /^[0-9A-Z]{5}$/.test(error.code) ? error.code : 'ERROR';
+      console.error('Recuperación: no se pudo preparar el envío', code);
+    });
   });
 
   app.post('/api/users/reset-password', async (req, res) => {
