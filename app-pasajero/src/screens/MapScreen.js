@@ -5,7 +5,7 @@ import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, apiFetch, onSessionLost, sessionHeaders, sessionToken } from '../session';
 import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
 import { API_URL } from '../config';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Image, TextInput, ActivityIndicator, Vibration, Alert, Modal, ScrollView, Linking, Keyboard, Platform } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
@@ -50,11 +50,22 @@ const esFueraDeCasilda = (coords, direccionTexto = '') => {
 export default function MapScreen({ route, navigation }) {
   const [panelOculto, setPanelOculto] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
+  const [mapReady, setMapReady] = useState(false);
   const [followMap, setFollowMap] = useState(true);
   const followMapRef = useRef(true);
   function setMapFollowing(value) { followMapRef.current = value; setFollowMap(value); }
   const insets = useSafeAreaInsets();
-  const panelBottomPadding = panelOculto ? insets.bottom + 56 : panelHeight;
+  const panelBottomPadding = panelOculto ? 56 : Math.max(0, Math.round(panelHeight - insets.bottom));
+  const mapPadding = useMemo(
+    () => ({ top: 0, left: 0, right: 0, bottom: panelBottomPadding }),
+    [panelBottomPadding]
+  );
+  const initialRegion = useMemo(() => ({
+    latitude: -33.044167,
+    longitude: -61.168056,
+    latitudeDelta: 0.04,
+    longitudeDelta: 0.04,
+  }), []);
   const mapRef = useRef(null);
   const isDarkMode = true; // Siempre oscuro
   const theme = isDarkMode ? darkTheme : lightTheme;
@@ -181,7 +192,7 @@ export default function MapScreen({ route, navigation }) {
   }, []);
 
   useEffect(() => {
-    if (!followMap || !mapRef.current) return;
+    if (!mapReady || !followMap || !mapRef.current) return;
     if (driving && position) {
       mapRef.current.animateToRegion({
         latitude: position.lat, longitude: position.lng, latitudeDelta: 0.018, longitudeDelta: 0.018,
@@ -191,7 +202,7 @@ export default function MapScreen({ route, navigation }) {
         edgePadding: { top: 80, right: 35, bottom: 25, left: 35 }, animated: true,
       });
     }
-  }, [routeCoordinates, panelBottomPadding, followMap, driving, position?.lat, position?.lng]);
+  }, [mapReady, routeCoordinates, panelBottomPadding, followMap, driving, position?.lat, position?.lng]);
 
   const placesRequest = { url: MAPS_LOOKUP_URL, useOnPlatform: 'all', headers: sessionHeaders() };
 
@@ -1005,29 +1016,44 @@ export default function MapScreen({ route, navigation }) {
 
   const PanelContent = estadoViaje ? ScrollView : View;
 
+  const originMarkerCoord = useMemo(
+    () => (coordsOrigen ? { latitude: coordsOrigen.lat, longitude: coordsOrigen.lng } : null),
+    [coordsOrigen?.lat, coordsOrigen?.lng]
+  );
+  const destMarkerCoord = useMemo(
+    () => (coordsDestino ? { latitude: coordsDestino.lat, longitude: coordsDestino.lng } : null),
+    [coordsDestino?.lat, coordsDestino?.lng]
+  );
+  const driverMarkerCoord = useMemo(
+    () => (position ? { latitude: position.lat, longitude: position.lng } : null),
+    [position?.lat, position?.lng]
+  );
+  const polylineCoords = useMemo(
+    () => (routeCoordinates?.length > 1
+      ? routeCoordinates.map(({ lat, lng }) => ({ latitude: lat, longitude: lng }))
+      : null),
+    [routeCoordinates]
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Mapa Nativo (Google Maps) */}
       <MapView
-        mapPadding={{ top: 0, left: 0, right: 0, bottom: panelBottomPadding }}
+        mapPadding={mapReady ? mapPadding : undefined}
+        onMapReady={() => setMapReady(true)}
         ref={mapRef}
         provider={PROVIDER_GOOGLE}
-        style={styles.map}
+        style={[styles.map, { bottom: insets.bottom }]}
         onPanDrag={() => { Keyboard.dismiss(); setMapFollowing(false); }}
-        initialRegion={{
-          latitude: -33.044167,
-          longitude: -61.168056,
-          latitudeDelta: 0.04,
-          longitudeDelta: 0.04,
-        }}
+        initialRegion={initialRegion}
         showsUserLocation={true}
         showsMyLocationButton={false}
         showsCompass={false}
       >
-        {coordsOrigen && <Marker coordinate={{ latitude: coordsOrigen.lat, longitude: coordsOrigen.lng }} title="Origen" pinColor="blue" />}
-        {coordsDestino && <Marker coordinate={{ latitude: coordsDestino.lat, longitude: coordsDestino.lng }} title="Destino" pinColor="red" />}
-        {routeCoordinates?.length > 1 && <Polyline coordinates={routeCoordinates.map(({ lat, lng }) => ({ latitude: lat, longitude: lng }))} strokeColor="#38bdf8" strokeWidth={5} />}
-        {position && <Marker coordinate={{ latitude: position.lat, longitude: position.lng }} title="Tu taxi" />}
+        {originMarkerCoord && <Marker coordinate={originMarkerCoord} tracksViewChanges={false} title="Origen" pinColor="blue" />}
+        {destMarkerCoord && <Marker coordinate={destMarkerCoord} tracksViewChanges={false} title="Destino" pinColor="red" />}
+        {polylineCoords && <Polyline coordinates={polylineCoords} strokeColor="#38bdf8" strokeWidth={5} />}
+        {driverMarkerCoord && <Marker coordinate={driverMarkerCoord} tracksViewChanges={false} title="Tu taxi" />}
       </MapView>
       {!followMap && position ? (
         <TouchableOpacity accessibilityRole="button" onPress={() => {
@@ -1057,7 +1083,10 @@ export default function MapScreen({ route, navigation }) {
         </TouchableOpacity>
       )}
       <View onLayout={event => {
-        if (!panelOculto) setPanelHeight(event.nativeEvent.layout.height);
+        if (!panelOculto) {
+          const nextHeight = Math.round(event.nativeEvent.layout.height);
+          setPanelHeight(prev => (Math.abs(prev - nextHeight) >= 2 ? nextHeight : prev));
+        }
       }}
         style={[
           styles.bottomCard,
@@ -2382,8 +2411,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   map: {
-    width: '100%',
-    height: '100%',
     position: 'absolute',
     top: 0,
     left: 0,

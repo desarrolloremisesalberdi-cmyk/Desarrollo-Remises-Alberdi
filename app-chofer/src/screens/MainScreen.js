@@ -4,7 +4,7 @@ import { useNativeNotifications, alertValidOffer } from '../native-notifications
 import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, readAttachment, readTripReceipt, apiFetch, onSessionLost, sessionToken, clearSession } from '../session';
 import { API_URL as SOCKET_URL } from '../config';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Alert, AppState, Image, Dimensions, ScrollView, Vibration, ActivityIndicator, Modal, Linking, Platform } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -59,11 +59,22 @@ try {
 export default function MainScreen({ route, navigation }) {
   const [panelOculto, setPanelOculto] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
+  const [mapReady, setMapReady] = useState(false);
   const [followMap, setFollowMap] = useState(true);
   const followMapRef = useRef(true);
   function setMapFollowing(value) { followMapRef.current = value; setFollowMap(value); }
   const insets = useSafeAreaInsets();
-  const panelBottomPadding = panelOculto ? insets.bottom + 56 : panelHeight;
+  const panelBottomPadding = panelOculto ? 56 : Math.max(0, Math.round(panelHeight - insets.bottom));
+  const mapPadding = useMemo(
+    () => ({ top: 0, left: 0, right: 0, bottom: panelBottomPadding }),
+    [panelBottomPadding]
+  );
+  const initialRegion = useMemo(() => ({
+    latitude: route?.params?.initialLocation?.latitude ?? -33.044167,
+    longitude: route?.params?.initialLocation?.longitude ?? -61.168056,
+    latitudeDelta: 0.02,
+    longitudeDelta: 0.02,
+  }), []);
   const mapRef = useRef(null);
   // Estado automático: el chofer inicia siempre como LIBRE (isOnline = true) y pasa a OCUPADO solo cuando tiene viaje activo
   const [isOnline, setIsOnline] = useState(true);
@@ -121,21 +132,39 @@ export default function MainScreen({ route, navigation }) {
   const viajeTelefonicoRef = useRef(viajeTelefonicoActivo);
 
   const refreshTrip = useActiveTrip(socket, ({ viaje, chofer: gps }) => {
-    setDriverGps(gps || null);
+    setDriverGps(previous => {
+      const next = gps || null;
+      if (previous === next) return previous;
+      if (previous && next &&
+          previous.lat === next.lat &&
+          previous.lng === next.lng &&
+          previous.ubicacion_desactualizada === next.ubicacion_desactualizada) {
+        return previous;
+      }
+      return next;
+    });
     const pendiente = viaje?.estado === 'solicitado';
     if (pendiente) void alertValidOffer(viaje);
     if (viaje && Object.hasOwn(viaje, 'espera_iniciada_en')) {
       setEnEspera(Boolean(viaje.espera_iniciada_en));
       if (viaje.espera_iniciada_en) setMinutosEspera(Math.max(0, Math.floor((Date.now() - Date.parse(viaje.espera_iniciada_en)) / 60000)) + (viaje.espera_minutos || 0));
     }
-    setIncomingRide(pendiente ? { ...viaje, chofer_destinado_id: viaje.oferta_chofer_id } : null);
+    setIncomingRide(previous => {
+      if (!pendiente) return previous ? null : previous;
+      const next = { ...viaje, chofer_destinado_id: viaje.oferta_chofer_id };
+      if (previous && JSON.stringify(previous) === JSON.stringify(next)) return previous;
+      return next;
+    });
     setActiveTrip(previous => {
-      if (!viaje || pendiente) return null;
+      if (!viaje || pendiente) return previous ? null : previous;
       const estado = viaje.estado === 'en_curso' ? 'en_viaje' : viaje.estado;
-      return { ...(previous?.id === viaje.id ? previous : {}), ...viaje, estado };
+      const merged = { ...(previous?.id === viaje.id ? previous : {}), ...viaje, estado };
+      if (previous && JSON.stringify(previous) === JSON.stringify(merged)) return previous;
+      return merged;
     });
   });
   useNativeNotifications(refreshTrip);
+  const hasActiveTrip = Boolean(activeTrip);
 
   useEffect(() => {
     let current = true;
@@ -173,7 +202,7 @@ export default function MainScreen({ route, navigation }) {
   useEffect(() => {
     try {
       if (typeof activateKeepAwakeAsync === 'function') {
-        if (isOnline || activeTrip || viajeTelefonicoActivo) {
+        if (isOnline || hasActiveTrip || viajeTelefonicoActivo) {
           activateKeepAwakeAsync('ALBERDI_DRIVER_WAKE').catch(() => {});
         } else {
           deactivateKeepAwake('ALBERDI_DRIVER_WAKE');
@@ -187,7 +216,7 @@ export default function MainScreen({ route, navigation }) {
         }
       } catch (e) {}
     };
-  }, [isOnline, activeTrip, viajeTelefonicoActivo]);
+  }, [isOnline, hasActiveTrip, viajeTelefonicoActivo]);
 
   const cargarRecaudacionHoy = async () => {
     if (!chofer?.id || chofer.id === 'sim-native') return;
@@ -430,7 +459,7 @@ export default function MainScreen({ route, navigation }) {
 
   // Heartbeat periódico (cada 12 segundos) para mantener vivo el socket y la posición real
   useEffect(() => {
-    if (!isOnline && !activeTrip && !viajeTelefonicoActivo) return;
+    if (!isOnline && !hasActiveTrip && !viajeTelefonicoActivo) return;
     const heartbeat = setInterval(() => {
       if (socket && chofer && locationRef.current) {
         const ocupado = Boolean(activeTripRef.current || viajeTelefonicoRef.current);
@@ -447,7 +476,7 @@ export default function MainScreen({ route, navigation }) {
       }
     }, 12000);
     return () => clearInterval(heartbeat);
-  }, [socket, chofer, isOnline, activeTrip, viajeTelefonicoActivo]);
+  }, [socket, chofer, isOnline, hasActiveTrip, viajeTelefonicoActivo]);
 
   // Obtener ubicación real de alta precisión inmediatamente al cargar la pantalla
   useEffect(() => {
@@ -488,7 +517,7 @@ export default function MainScreen({ route, navigation }) {
     let subscription = null;
     
     (async () => {
-      if (isOnline || activeTrip || viajeTelefonicoActivo) {
+      if (isOnline || hasActiveTrip || viajeTelefonicoActivo) {
         let { status: fgStatus } = await Location.requestForegroundPermissionsAsync();
         if (fgStatus !== 'granted') {
           Alert.alert('Error', 'Se requiere permiso de ubicación para trabajar');
@@ -518,7 +547,7 @@ export default function MainScreen({ route, navigation }) {
           console.log('Aviso background location:', bgErr);
         }
 
-        const ocupadoActual = Boolean(activeTrip || viajeTelefonicoActivo);
+        const ocupadoActual = Boolean(hasActiveTrip || viajeTelefonicoActivo);
 
         // Si aún no tenemos fix de GPS, lo obtenemos primero antes de emitir para NUNCA enviar una ubicación falsa
         let realCoords = locationRef.current;
@@ -566,9 +595,15 @@ export default function MainScreen({ route, navigation }) {
           (loc) => {
             const { latitude, longitude } = loc.coords;
             const updatedCoords = { latitude, longitude };
+            const prevLoc = locationRef.current;
+            const movedEnough = !prevLoc ||
+              Math.abs(latitude - prevLoc.latitude) > 0.000025 ||
+              Math.abs(longitude - prevLoc.longitude) > 0.000025;
             locationRef.current = updatedCoords;
-            setLocation(updatedCoords);
-            if (followMapRef.current && !activeTripRef.current && mapRef.current) {
+            if (movedEnough) {
+              setLocation(updatedCoords);
+            }
+            if (movedEnough && followMapRef.current && !activeTripRef.current && mapRef.current) {
               mapRef.current.animateToRegion({
                 latitude,
                 longitude,
@@ -622,7 +657,7 @@ export default function MainScreen({ route, navigation }) {
         subscription.remove();
       }
     };
-  }, [isOnline, activeTrip, viajeTelefonicoActivo, socket]);
+  }, [isOnline, hasActiveTrip, viajeTelefonicoActivo, socket]);
 
   // Si no está online, limpiamos la notificación
   useEffect(() => {
@@ -703,12 +738,12 @@ export default function MainScreen({ route, navigation }) {
 
   // Actualizar las indicaciones ("En 200 m gire a la derecha...") en tiempo real a medida que el chofer avanza con el GPS
   useEffect(() => {
-    if (!followMapRef.current || !mapRef.current || !(guidedRoute?.coordinates?.length >= 2)) return;
+    if (!mapReady || !followMapRef.current || !mapRef.current || !(guidedRoute?.coordinates?.length >= 2)) return;
     mapRef.current.fitToCoordinates(guidedRoute.coordinates, {
       edgePadding: { top: 140, right: 50, bottom: 32, left: 50 },
       animated: true,
     });
-  }, [guidedRoute, panelBottomPadding]);
+  }, [mapReady, guidedRoute, panelBottomPadding]);
 
   useEffect(() => {
     if (!guidedRoute || !location) return;
@@ -722,7 +757,20 @@ export default function MainScreen({ route, navigation }) {
       if (nuevoEstado.stepIndex !== navStepIndex) {
         setNavStepIndex(nuevoEstado.stepIndex);
       }
-      setNavStatus(nuevoEstado);
+      setNavStatus(prev => {
+        if (prev &&
+            prev.stepIndex === nuevoEstado.stepIndex &&
+            prev.icon === nuevoEstado.icon &&
+            prev.mainInstruction === nuevoEstado.mainInstruction &&
+            prev.subInstruction === nuevoEstado.subInstruction &&
+            prev.distToNextTurnMeters === nuevoEstado.distToNextTurnMeters &&
+            prev.remainingTotalMeters === nuevoEstado.remainingTotalMeters &&
+            prev.etaMinutes === nuevoEstado.etaMinutes &&
+            prev.hasArrived === nuevoEstado.hasArrived) {
+          return prev;
+        }
+        return nuevoEstado;
+      });
     }
   }, [location?.latitude, location?.longitude, guidedRoute]);
 
@@ -1042,48 +1090,58 @@ export default function MainScreen({ route, navigation }) {
     }
   }
 
+  const driverMarkerCoord = useMemo(
+    () => (location ? { latitude: location.latitude, longitude: location.longitude } : null),
+    [location?.latitude, location?.longitude]
+  );
+  const originMarkerCoord = useMemo(
+    () => (activeTrip?.origen_lat && activeTrip?.origen_lng
+      ? { latitude: Number(activeTrip.origen_lat), longitude: Number(activeTrip.origen_lng) }
+      : null),
+    [activeTrip?.origen_lat, activeTrip?.origen_lng]
+  );
+  const destMarkerCoord = useMemo(
+    () => (activeTrip?.destino_lat && activeTrip?.destino_lng && Number(activeTrip.destino_lat) !== 0
+      ? { latitude: Number(activeTrip.destino_lat), longitude: Number(activeTrip.destino_lng) }
+      : null),
+    [activeTrip?.destino_lat, activeTrip?.destino_lng]
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       <MapView
-        mapPadding={{ top: 0, left: 0, right: 0, bottom: panelBottomPadding }}
+        mapPadding={mapReady ? mapPadding : undefined}
+        onMapReady={() => setMapReady(true)}
         ref={mapRef}
         onPanDrag={() => setMapFollowing(false)}
         provider={PROVIDER_GOOGLE}
-        style={styles.map}
-        initialRegion={{
-          latitude: location ? location.latitude : -33.044167, 
-          longitude: location ? location.longitude : -61.168056,
-          latitudeDelta: 0.02,
-          longitudeDelta: 0.02,
-        }}
+        style={[styles.map, { bottom: insets.bottom }]}
+        initialRegion={initialRegion}
         showsUserLocation={true}
         showsMyLocationButton={false}
         showsCompass={false}
       >
-        {location && (!activeTrip || gpsLat != null) && <Marker
-          coordinate={{ latitude: location.latitude, longitude: location.longitude }}
+        {driverMarkerCoord && (!activeTrip || gpsLat != null) && <Marker
+          coordinate={driverMarkerCoord}
+          tracksViewChanges={false}
           title="Mi Taxi Alberdi"
           description={`Móvil #${chofer.numero_movil || '14'}`}
         />}
 
-        {activeTrip && activeTrip.origen_lat && activeTrip.origen_lng && (
+        {originMarkerCoord && (
           <Marker
-            coordinate={{
-              latitude: Number(activeTrip.origen_lat),
-              longitude: Number(activeTrip.origen_lng),
-            }}
+            coordinate={originMarkerCoord}
+            tracksViewChanges={false}
             pinColor="#10b981"
             title="📍 Pasajero esperando aquí"
             description={activeTrip.origen_direccion || activeTrip.pasajero_nombre || 'Punto de partida'}
           />
         )}
 
-        {activeTrip && activeTrip.destino_lat && activeTrip.destino_lng && Number(activeTrip.destino_lat) !== 0 && (
+        {destMarkerCoord && (
           <Marker
-            coordinate={{
-              latitude: Number(activeTrip.destino_lat),
-              longitude: Number(activeTrip.destino_lng),
-            }}
+            coordinate={destMarkerCoord}
+            tracksViewChanges={false}
             pinColor="#ef4444"
             title="🏁 Destino del Viaje"
             description={activeTrip.destino_direccion || undefined}
@@ -1307,7 +1365,10 @@ export default function MainScreen({ route, navigation }) {
         </TouchableOpacity>
       )}
       <View onLayout={event => {
-        if (!panelOculto) setPanelHeight(event.nativeEvent.layout.height);
+        if (!panelOculto) {
+          const nextHeight = Math.round(event.nativeEvent.layout.height);
+          setPanelHeight(prev => (Math.abs(prev - nextHeight) >= 2 ? nextHeight : prev));
+        }
       }} style={[styles.bottomCard, { backgroundColor: theme.cardBg, display: panelOculto ? 'none' : 'flex', paddingBottom: insets.bottom + 12, maxHeight: '65%' }]}>
         <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: true }}
           onPress={() => setPanelOculto(true)} style={styles.closePanel}>
@@ -1718,8 +1779,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   map: {
-    width: '100%',
-    height: '100%',
     position: 'absolute',
     top: 0,
     left: 0,
