@@ -6,7 +6,7 @@ import { useTripQuote } from '../use-trip-quote';
 import { useNativeNotifications } from '../native-notifications';
 import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, apiFetch, onSessionLost, sessionHeaders, sessionToken } from '../session';
-import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
+import { shareTrackingMessage } from '../shared-tracking';
 import { API_URL } from '../config';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, Image, TextInput, ActivityIndicator, Vibration, Modal, ScrollView, Linking, Keyboard, Platform } from 'react-native';
@@ -17,7 +17,6 @@ import { io } from 'socket.io-client';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const socket = attachSessionSocket(io(API_URL, { autoConnect: false, auth: callback => callback({ token: sessionToken() }) }));
 
@@ -64,6 +63,8 @@ export default function MapScreen({ route, navigation }) {
   const [solicitando, setSolicitando] = useState(false);
   const [estadoViaje, setEstadoViaje] = useState(null);
   const [choferAsignado, setChoferAsignado] = useState(null);
+  const assignedDriver = React.useRef(null);
+  assignedDriver.current = choferAsignado;
   const [viajeId, setViajeId] = useState(null);
   const [mensajeEspera, setMensajeEspera] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
@@ -100,16 +101,36 @@ export default function MapScreen({ route, navigation }) {
   const [choferEsperado, setChoferEsperado] = useState(null);
   const [segundosRestantes, setSegundosRestantes] = useState(60);
   const countdownIntervalRef = React.useRef(null);
+  const currentTrip = useRef({ id: null, closed: false });
+
+  function isOpenTrip(id) {
+    const current = currentTrip.current;
+    return id != null && !current.closed && String(current.id) === String(id);
+  }
+
+  function applyTripEnd(data) {
+    const current = currentTrip.current;
+    if (String(data.pasajero_id) !== String(user.id) || data.viaje_id == null ||
+        String(current.id) !== String(data.viaje_id) || current.terminalEvent) return false;
+    currentTrip.current = { ...current, closed: true, terminalEvent: true };
+    if (!current.closed) clearTripRoute();
+    return true;
+  }
+
+  const closedTrips = useRef(new Set());
+  const passengerLocation = useRef(null);
+  const ratingAfterClose = useRef(null);
+  const addressRevision = useRef({ origen: 0, destino: 0 });
+  const [addressInputKey, setAddressInputKey] = useState(0);
 
   const [origenTexto, setOrigenTexto] = useState('');
   const [destinoTexto, setDestinoTexto] = useState('');
-  const destinosLocales = useMemo(() => {
-    const estimate = estimateCasildaAddress(destinoTexto, true);
-    return estimate ? [{
-      description: estimate.formattedAddress,
-      geometry: { location: { lat: estimate.lat, lng: estimate.lng } },
-    }] : [];
-  }, [destinoTexto]);
+  function localSuggestions(text) {
+    const estimate = estimateCasildaAddress(text, true);
+    return estimate ? [{ description: estimate.formattedAddress, geometry: { location: { lat: estimate.lat, lng: estimate.lng } } }] : [];
+  }
+  const origenesLocales = useMemo(() => localSuggestions(origenTexto), [origenTexto]);
+  const destinosLocales = useMemo(() => localSuggestions(destinoTexto), [destinoTexto]);
 
   // Calificación del chofer con 5 estrellas
   const [modalCalificacion, setModalCalificacion] = useState(false);
@@ -148,13 +169,56 @@ export default function MapScreen({ route, navigation }) {
   const [coordsOrigen, setCoordsOrigen] = useState(null);
   const [coordsDestino, setCoordsDestino] = useState(null);
   const [tripStage, setTripStage] = useState(null);
+  const [pinSelection, setPinSelection] = useState(null);
+  function clearTripRoute() {
+    closedTrips.current.add(String(currentTrip.current.id));
+    const driver = assignedDriver.current;
+    if (driver) {
+      const { id, nombre, apellido, foto_url, numero_movil, vehiculo_modelo, vehiculo_patente } = driver;
+      ratingAfterClose.current = {
+        viaje_id: currentTrip.current.id,
+        chofer: { id, nombre, apellido, foto_url, numero_movil, vehiculo_modelo, vehiculo_patente },
+      };
+    }
+    assignedDriver.current = null;
+    addressRevision.current.origen++;
+    addressRevision.current.destino++;
+    setAddressInputKey(key => key + 1);
+    setTripStage(null);
+    setCoordsOrigen(passengerLocation.current?.coords ?? null);
+    setOrigenTexto(passengerLocation.current?.label ?? '');
+    setUsandoUbicacionActual(Boolean(passengerLocation.current));
+    setCoordsDestino(null);
+    setDestinoTexto('');
+    setChoferAsignado(null);
+    setChoferEsperado(null);
+    setMensajeEspera(null);
+    setSolicitando(false);
+    setPaymentData(null);
+    setSegundosRestantes(60);
+    setCoordsOrigenSim(null);
+    setCoordsDestinoSim(null);
+    setMinutosEsperaSimulados('');
+    setSubiendoComprobante(false);
+    setComprobanteBase64(null);
+    setComprobanteUri(null);
+    setComprobanteEnviado(false);
+    setComprobanteAprobado(false);
+    setModalMetodoPagoFueraCasilda(false);
+    setEsViajeFueraCasilda(false);
+    setModalSeleccionChofer(false);
+    setChoferesCercanos([]);
+    setPinSelection(null);
+    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+  }
+
   const driving = ['en_camino', 'en_viaje', 'en_curso'].includes(tripStage);
-  const quote = useTripQuote(coordsOrigen, coordsDestino, { enabled: !driving });
+  const quote = useTripQuote(coordsOrigen, coordsDestino, { enabled: !driving, scope: addressInputKey });
   const position = driving && !choferAsignado?.ubicacion_desactualizada && choferAsignado?.lat != null && choferAsignado?.lng != null
     ? { lat: Math.round(Number(choferAsignado.lat) * 1000) / 1000, lng: Math.round(Number(choferAsignado.lng) * 1000) / 1000 } : null;
-  const liveRoute = useTripQuote(position, tripStage === 'en_camino' ? coordsOrigen : coordsDestino, { routeOnly: true, enabled: driving });
-  const routeView = driving ? liveRoute : quote;
-  const simulation = useTripQuote(coordsOrigenSim || coordsOrigen, coordsDestinoSim || coordsDestino, { waiting: Number(minutosEsperaSimulados) || 0, simulateOnly: true });
+  const liveRoute = useTripQuote(position, tripStage === 'en_camino' ? coordsOrigen : coordsDestino, { routeOnly: true, enabled: driving, scope: addressInputKey });
+  const routeView = coordsDestino ? (driving ? liveRoute : quote) : null;
+  const simulation = useTripQuote(coordsOrigenSim || coordsOrigen, coordsDestinoSim || coordsDestino, { waiting: Number(minutosEsperaSimulados) || 0, simulateOnly: true, scope: addressInputKey });
   const routeCoordinates = routeView?.ruta?.coordinates;
 
   const [obteniendoUbicacion, setObteniendoUbicacion] = useState(false);
@@ -163,6 +227,8 @@ export default function MapScreen({ route, navigation }) {
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const origenRef = React.useRef(null);
   const destinoRef = React.useRef(null);
+
+
 
   useEffect(() => onSessionLost(() => navigation.replace('Login')), [navigation]);
   useEffect(() => {
@@ -205,28 +271,52 @@ export default function MapScreen({ route, navigation }) {
 
   const placesRequest = { url: MAPS_LOOKUP_URL, useOnPlatform: 'all', headers: sessionHeaders() };
 
-  const resolverGeocodificacion = async (direccion, fallbackLocal = false) => {
-    if (!direccion || !direccion.trim()) return null;
-    const query = direccion.trim();
+  const resolverGeocodificacion = async (direccion, field) => {
+    const query = direccion?.trim().replace(/(\p{L})(?=\d)/gu, '$1 ');
+    if (!query) return null;
     try {
-      const url = `${API_URL}/api/maps/geocode/json?address=${encodeURIComponent(query)}`;
-      const res = await apiFetch(url);
-      const data = await res.json();
-      if (data.status === 'OK' && data.results && data.results.length > 0) {
-        const item = data.results[0];
-        const { lat, lng } = item.geometry.location;
-        return {
-          lat,
-          lng,
-          formattedAddress: item.formatted_address || query
-        };
+      const response = await apiFetch(`${API_URL}/api/maps/geocode/json?address=${encodeURIComponent(query)}`);
+      if (response.ok) {
+        const data = await response.json();
+        const item = Object.hasOwn(data, 'resolved') ? data.resolved
+          : data.results?.length === 1 ? data.results[0] : null;
+        if (item?.geometry?.location && !item.requires_map) {
+          return { ...item.geometry.location, formattedAddress: item.formatted_address || query };
+        }
+        const local = estimateCasildaAddress(query);
+        if (local) return local;
+        if (field && data.map_candidate?.geometry?.location) {
+          return { center: data.map_candidate.geometry.location };
+        }
       }
-
-    } catch (e) {
-      console.warn('Error resolviendo geocodificación:', e);
+    } catch (error) {
+      console.warn('Error resolviendo direcciones:', error);
     }
-    return fallbackLocal ? estimateCasildaAddress(query) : null;
+    return estimateCasildaAddress(query);
   };
+
+  function selectPin(field, text, center) {
+    Keyboard.dismiss();
+    setPinSelection({ field, text, center: center ?? passengerLocation.current?.coords ?? { lat: CASILDA_LAT, lng: CASILDA_LNG }, point: null });
+  }
+
+  function confirmPin() {
+    if (!pinSelection?.point) return;
+    const { field, text, point } = pinSelection;
+    const label = (text.trim() || (field === 'origen' ? 'Origen' : 'Destino')) + ' (confirmado en el mapa)';
+    addressRevision.current[field]++;
+    if (field === 'origen') {
+      setUsandoUbicacionActual(false);
+      setCoordsOrigen(point);
+      setOrigenTexto(label);
+      origenRef.current?.setAddressText(label);
+    } else {
+      setCoordsDestino(point);
+      setDestinoTexto(label);
+      destinoRef.current?.setAddressText(label);
+    }
+    setPinSelection(null);
+  }
 
   const obtenerUbicacionActual = async () => {
     setObteniendoUbicacion(true);
@@ -240,7 +330,8 @@ export default function MapScreen({ route, navigation }) {
 
       let pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const { latitude, longitude } = pos.coords;
-      setCoordsOrigen({ lat: latitude, lng: longitude });
+      passengerLocation.current = { coords: { lat: latitude, lng: longitude }, label: 'Mi ubicación actual' };
+      setCoordsOrigen(passengerLocation.current.coords);
       setUsandoUbicacionActual(true);
 
       if (mapRef.current) {
@@ -268,6 +359,7 @@ export default function MapScreen({ route, navigation }) {
         console.log('Error reverseGeocodeAsync:', e);
       }
 
+      passengerLocation.current = { coords: { lat: latitude, lng: longitude }, label: direccionTexto };
       setOrigenTexto(direccionTexto);
       if (origenRef.current) {
         origenRef.current.setAddressText(direccionTexto);
@@ -280,7 +372,7 @@ export default function MapScreen({ route, navigation }) {
     }
   };
 
-  const abrirSeleccionChofer = async () => {
+  const abrirSeleccionChofer = async (origin = coordsOrigen) => {
     setCargandoChoferes(true);
     setModalSeleccionChofer(true);
     try {
@@ -288,7 +380,7 @@ export default function MapScreen({ route, navigation }) {
 
       // 1. Intentar el endpoint de choferes cercanos
       try {
-        const res = await apiFetch(`${API_URL}/api/choferes/cercanos?lat=${coordsOrigen.lat}&lng=${coordsOrigen.lng}&limit=5`);
+        const res = await apiFetch(`${API_URL}/api/choferes/cercanos?lat=${origin.lat}&lng=${origin.lng}&limit=5`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && Array.isArray(data.choferes) && data.choferes.length > 0) {
@@ -305,8 +397,8 @@ export default function MapScreen({ route, navigation }) {
         if (resAll.ok) {
           const dataAll = await resAll.json();
           if (dataAll.success && Array.isArray(dataAll.choferes)) {
-            const originLat = coordsOrigen && coordsOrigen.lat ? parseFloat(coordsOrigen.lat) : -33.044167;
-            const originLng = coordsOrigen && coordsOrigen.lng ? parseFloat(coordsOrigen.lng) : -61.168056;
+            const originLat = origin.lat;
+            const originLng = origin.lng;
 
             const onlineDrivers = dataAll.choferes.filter(ch => 
               (ch.is_online || ch.estado === 'libre') && 
@@ -349,8 +441,11 @@ export default function MapScreen({ route, navigation }) {
     // Si escribió un punto de partida pero no lo seleccionó del desplegable
     if (!cOrigen && origenTexto && origenTexto.trim().length > 0) {
       setSolicitando(true);
-      const geoOrigen = await resolverGeocodificacion(origenTexto.trim());
+      const revision = addressRevision.current.origen;
+      const geoOrigen = await resolverGeocodificacion(origenTexto.trim(), 'origen');
       setSolicitando(false);
+      if (revision !== addressRevision.current.origen) return;
+      if (geoOrigen?.center) { selectPin('origen', origenTexto, geoOrigen.center); return; }
       if (geoOrigen) {
         cOrigen = { lat: geoOrigen.lat, lng: geoOrigen.lng };
         setCoordsOrigen(cOrigen);
@@ -359,6 +454,7 @@ export default function MapScreen({ route, navigation }) {
       }
     }
 
+    if (!cOrigen && origenTexto.trim()) { selectPin('origen', origenTexto); return; }
     if (!cOrigen) {
       notify('warning', 'Por favor selecciona tu origen o presiona "📍 Usar mi ubicación actual"', 'Punto de partida requerido');
       return;
@@ -367,8 +463,11 @@ export default function MapScreen({ route, navigation }) {
     // Si escribió el destino (ej: "Roca 1555") pero no seleccionó de la lista desplegable
     if (!cDestino && destinoTexto && destinoTexto.trim().length > 0) {
       setSolicitando(true);
-      const geoDestino = await resolverGeocodificacion(destinoTexto.trim(), true);
+      const revision = addressRevision.current.destino;
+      const geoDestino = await resolverGeocodificacion(destinoTexto.trim(), 'destino');
       setSolicitando(false);
+      if (revision !== addressRevision.current.destino) return;
+      if (geoDestino?.center) { selectPin('destino', destinoTexto, geoDestino.center); return; }
       if (geoDestino) {
         cDestino = { lat: geoDestino.lat, lng: geoDestino.lng };
         setCoordsDestino(cDestino);
@@ -384,7 +483,7 @@ export default function MapScreen({ route, navigation }) {
           });
         }
       } else {
-        notify('error', `No pudimos ubicar con exactitud "${destinoTexto}". Por favor selecciona una de las opciones sugeridas al escribir.`, 'Destino no encontrado');
+        selectPin('destino', destinoTexto);
         return;
       }
     }
@@ -403,7 +502,7 @@ export default function MapScreen({ route, navigation }) {
     }
 
     setMetodoPagoSeleccionado('efectivo');
-    abrirSeleccionChofer();
+    abrirSeleccionChofer(cOrigen);
   };
 
   const confirmarMetodoPagoFueraCasilda = (metodo) => {
@@ -435,6 +534,7 @@ export default function MapScreen({ route, navigation }) {
         base64: true,
       });
 
+      if (!isOpenTrip(viajeId)) return;
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
         setComprobanteUri(asset.uri);
@@ -463,6 +563,7 @@ export default function MapScreen({ route, navigation }) {
         })
       });
       const data = await res.json();
+      if (!isOpenTrip(viajeId)) return;
       if (data.success) {
         setComprobanteEnviado(true);
         notify('success', 'Tu comprobante fue enviado al chofer para su verificación.', 'Comprobante Enviado');
@@ -507,8 +608,14 @@ export default function MapScreen({ route, navigation }) {
       
       const data = await response.json();
       if (data.success) {
+        if (data.viaje?.id && closedTrips.current.has(String(data.viaje.id))) return;
         if (data.viaje && data.viaje.id) {
+          if (String(currentTrip.current.id) !== String(data.viaje.id)) {
+            ratingAfterClose.current = null;
+            currentTrip.current = { id: data.viaje.id, closed: false };
+          }
           setViajeId(data.viaje.id);
+          void refreshTrip();
         }
         if (choferDestinado) {
           setChoferEsperado(choferDestinado);
@@ -569,8 +676,14 @@ export default function MapScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
+        if (data.viaje?.id && closedTrips.current.has(String(data.viaje.id))) return;
         if (data.viaje && data.viaje.id) {
+          if (String(currentTrip.current.id) !== String(data.viaje.id)) {
+            ratingAfterClose.current = null;
+            currentTrip.current = { id: data.viaje.id, closed: false };
+          }
           setViajeId(data.viaje.id);
+          void refreshTrip();
         }
         setEstadoViaje('Buscando móvil cercano (Larga Distancia)...');
       } else {
@@ -584,8 +697,12 @@ export default function MapScreen({ route, navigation }) {
   };
 
   const refreshTrip = useActiveTrip(socket, ({ viaje, chofer }) => {
-    setTripStage(viaje?.estado || null);
     if (!viaje) {
+      const current = currentTrip.current;
+      if (isOpenTrip(current.id)) {
+        currentTrip.current = { ...current, closed: true };
+        clearTripRoute();
+      }
       if (viajeId && (solicitando || choferAsignado) && !estadoViaje?.includes('finalizado')) {
         setSolicitando(false);
         setChoferEsperado(null);
@@ -595,6 +712,12 @@ export default function MapScreen({ route, navigation }) {
       }
       return;
     }
+    if (closedTrips.current.has(String(viaje.id))) return;
+    const current = currentTrip.current;
+    const phase = viaje.estado === 'solicitado' ? 1 : viaje.estado === 'en_camino' ? 2 : 3;
+    if (String(current.id) === String(viaje.id) && (current.closed || phase < (current.phase ?? 0))) return;
+    currentTrip.current = { id: viaje.id, closed: false, phase };
+    setTripStage(viaje.estado);
     const pendiente = viaje.estado === 'solicitado';
     setViajeId(viaje.id);
     setSolicitando(pendiente);
@@ -610,6 +733,7 @@ export default function MapScreen({ route, navigation }) {
       setMetodoPagoSeleccionado(viaje.metodo_pago === 'transferencia' ? 'transferencia' : 'efectivo');
       setComprobanteEnviado(['enviado', 'aprobado'].includes(viaje.comprobante_estado));
       setComprobanteAprobado(viaje.comprobante_estado === 'aprobado');
+      assignedDriver.current = chofer;
       setChoferAsignado(previous => ({ ...(previous?.id === chofer.id ? previous : {}), ...chofer }));
       setChoferEsperado(null);
     }
@@ -633,7 +757,7 @@ export default function MapScreen({ route, navigation }) {
 
   const handlePayment = async (metodo) => {
     if (!paymentData) return;
-    const choferFinal = choferAsignado;
+    const choferFinal = ratingAfterClose.current?.chofer;
     const vId = paymentData.viaje_id || viajeId;
     const montoFinal = paymentData.monto;
     try {
@@ -652,6 +776,7 @@ export default function MapScreen({ route, navigation }) {
         setSolicitando(false);
         
         if (choferFinal) {
+          ratingAfterClose.current = null;
           setTripToRate({
             viaje_id: vId,
             chofer: choferFinal,
@@ -746,8 +871,15 @@ export default function MapScreen({ route, navigation }) {
     };
     fetchTarifas();
 
-    socket.on('ride_accepted', (data) => {
-      if (data.pasajero_id === user.id) {
+    const listeners = new Map();
+    function listen(event, listener) {
+      listeners.set(event, listener);
+      socket.on(event, listener);
+    }
+    listen('ride_accepted', (data) => {
+      const id = data.viaje_id || data.viaje?.id;
+      if (String(data.pasajero_id) === String(user.id) && isOpenTrip(id)) {
+
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setChoferEsperado(null);
         if (data.viaje_id || (data.viaje && data.viaje.id)) {
@@ -761,13 +893,14 @@ export default function MapScreen({ route, navigation }) {
           setEstadoViaje(`¡${data.chofer.nombre} está en camino!\nMóvil #${data.chofer.numero_movil}`);
         }
 
+        assignedDriver.current = data.chofer;
         setChoferAsignado(data.chofer);
         Vibration.vibrate(500);
       }
     });
 
-    socket.on('comprobante_validado', (data) => {
-      if (data.pasajero_id === user.id || data.viaje_id === viajeId) {
+    listen('comprobante_validado', (data) => {
+      if (isOpenTrip(data.viaje_id)) {
         if (data.estado === 'aprobado') {
           setComprobanteAprobado(true);
           Vibration.vibrate([0, 300, 150, 300]);
@@ -782,15 +915,15 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_started', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_started', (data) => {
+      if (String(data.pasajero_id) === String(user.id) && isOpenTrip(data.viaje_id)) {
         setEstadoViaje(`🚘 ¡En viaje! Que disfrutes tu recorrido.`);
         Vibration.vibrate([0, 200, 100, 200]);
       }
     });
 
-    socket.on('ride_finished', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_finished', (data) => {
+      if (applyTripEnd(data)) {
         setEstadoViaje(`✅ Viaje finalizado.\nDistancia: ${data.distancia.toFixed(2)} km\n\n💰 Total a pagar: $${data.monto}`);
         setMensajeEspera(null);
         setPaymentData({
@@ -802,8 +935,8 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('toggle_espera', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('toggle_espera', (data) => {
+      if (isOpenTrip(data.viaje_id)) {
         if (data.en_espera) {
           setMensajeEspera(`El chofer está en espera... (${data.minutos} min)`);
         } else {
@@ -812,8 +945,8 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_driver_timeout', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_driver_timeout', (data) => {
+      if (isOpenTrip(data.viaje_id)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setEstadoViaje(null);
         setSolicitando(false);
@@ -829,8 +962,8 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_driver_rejected', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_driver_rejected', (data) => {
+      if (isOpenTrip(data.viaje_id)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setEstadoViaje(null);
         setSolicitando(false);
@@ -846,8 +979,8 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_cancelled', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_cancelled', (data) => {
+      if (applyTripEnd(data)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setEstadoViaje(null);
         setSolicitando(false);
@@ -866,14 +999,7 @@ export default function MapScreen({ route, navigation }) {
 
     return () => {
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-      socket.off('ride_accepted');
-      socket.off('ride_started');
-      socket.off('ride_finished');
-      socket.off('toggle_espera');
-      socket.off('comprobante_validado');
-      socket.off('ride_driver_timeout');
-      socket.off('ride_driver_rejected');
-      socket.off('ride_cancelled');
+      for (const [event, listener] of listeners) socket.off(event, listener);
     };
   }, [user.id]);
 
@@ -890,7 +1016,7 @@ export default function MapScreen({ route, navigation }) {
             if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
             try {
               if (viajeId) {
-                await apiFetch(`${API_URL}/api/viajes/cancel`, {
+                const response = await apiFetch(`${API_URL}/api/viajes/cancel`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -899,9 +1025,14 @@ export default function MapScreen({ route, navigation }) {
                     cancelado_por: 'pasajero'
                   })
                 });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error('Cancelación rechazada');
+                if (!applyTripEnd({ viaje_id: viajeId, pasajero_id: user.id })) return;
               }
             } catch (e) {
               console.log('Error al cancelar viaje:', e);
+              notify('error', 'No se pudo confirmar la cancelación del viaje.');
+              return;
             }
             setEstadoViaje(null);
             setSolicitando(false);
@@ -991,19 +1122,10 @@ export default function MapScreen({ route, navigation }) {
               alignItems: 'center',
               gap: 3
             }} 
-            onPress={async () => {
-              try {
-                await closePassengerSession();
-                await AsyncStorage.removeItem('pasajero_session');
-              } catch (e) {}
-              if (Platform.OS === 'web') {
-                try { localStorage.removeItem('pasajero_user'); } catch (e) {}
-              }
-              navigation.replace('Login');
-            }}
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('Profile', { user })}
           >
-            <Text style={{ fontSize: 11 }}>🚪</Text>
-            <Text style={{ color: '#f87171', fontWeight: '700', fontSize: 11 }}>Salir</Text>
+            <Text style={{ color: '#f8fafc', fontWeight: '700', fontSize: 11 }}>Perfil</Text>
           </TouchableOpacity>
         </View>
       )
@@ -1036,6 +1158,29 @@ export default function MapScreen({ route, navigation }) {
         {routeCoordinates?.length > 1 && <Polyline coordinates={routeCoordinates.map(({ lat, lng }) => ({ latitude: lat, longitude: lng }))} strokeColor="#38bdf8" strokeWidth={5} />}
         {position && <Marker coordinate={{ latitude: position.lat, longitude: position.lng }} title="Tu taxi" />}
       </MapView>
+      {pinSelection && (
+        <Modal visible animationType="none" onRequestClose={() => setPinSelection(null)}>
+          <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+            <Text style={{ color: '#f8fafc', padding: 12 }}>Marc? el punto en el mapa: {pinSelection.text}</Text>
+            <MapView
+              provider={PROVIDER_GOOGLE}
+              style={{ flex: 1 }}
+              initialRegion={{ latitude: pinSelection.center.lat, longitude: pinSelection.center.lng, latitudeDelta: 0.018, longitudeDelta: 0.018 }}
+              onPress={({ nativeEvent: { coordinate } }) => setPinSelection(previous => previous && ({
+                ...previous, point: { lat: coordinate.latitude, lng: coordinate.longitude },
+              }))}
+            >
+              {pinSelection.point && <Marker coordinate={{ latitude: pinSelection.point.lat, longitude: pinSelection.point.lng }} />}
+            </MapView>
+            <TouchableOpacity accessibilityRole="button" disabled={!pinSelection.point} onPress={confirmPin} style={styles.button}>
+              <Text style={styles.buttonText}>Confirmar punto</Text>
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setPinSelection(null)} style={styles.button}>
+              <Text style={styles.buttonText}>Volver</Text>
+            </TouchableOpacity>
+          </View>
+        </Modal>
+      )}
       {!followMap && position ? (
         <TouchableOpacity accessibilityRole="button" onPress={() => {
           setMapFollowing(true);
@@ -1223,7 +1368,11 @@ export default function MapScreen({ route, navigation }) {
                     <View style={{ zIndex: 20, marginBottom: 10 }}>
                       <GooglePlacesAutocomplete
                         ListFooterComponent={<OpenStreetMapAttribution />}
+                        key={`origen-${addressInputKey}`}
                         ref={origenRef}
+                        predefinedPlaces={origenesLocales}
+                        predefinedPlacesAlwaysVisible
+                        minLength={3}
                         placeholder="¿Dónde te buscamos?"
                         fetchDetails={true}
                         enablePoweredByContainer={false}
@@ -1235,8 +1384,12 @@ export default function MapScreen({ route, navigation }) {
                         debounce={300}
                         onFail={(err) => console.log('Places Origen error:', err)}
                         textInputProps={{
+                          value: origenTexto,
                           onChangeText: (text) => {
+                            if (text === origenTexto) return;
+                            addressRevision.current.origen++;
                             setOrigenTexto(text);
+                            setCoordsOrigen(null);
                             if (usandoUbicacionActual) setUsandoUbicacionActual(false);
                           },
                           placeholderTextColor: '#64748b',
@@ -1244,7 +1397,10 @@ export default function MapScreen({ route, navigation }) {
                           onSubmitEditing: async () => {
                             Keyboard.dismiss();
                             if (!coordsOrigen && origenTexto && origenTexto.trim().length > 0) {
-                              const geo = await resolverGeocodificacion(origenTexto.trim());
+                              const revision = addressRevision.current.origen;
+                              const geo = await resolverGeocodificacion(origenTexto.trim(), 'origen');
+                              if (revision !== addressRevision.current.origen) return;
+                              if (geo?.center) { selectPin('origen', origenTexto, geo.center); return; }
                               if (geo) {
                                 setCoordsOrigen({ lat: geo.lat, lng: geo.lng });
                                 setOrigenTexto(geo.formattedAddress);
@@ -1256,8 +1412,13 @@ export default function MapScreen({ route, navigation }) {
                         onPress={(data, details = null) => {
                           setUsandoUbicacionActual(false);
                           setOrigenTexto(data.description);
+                          addressRevision.current.origen++;
+                          if (details?.requires_map) {
+                            selectPin('origen', /\d/.test(origenTexto) ? origenTexto : data.description, details.geometry?.location);
+                          }
                           Keyboard.dismiss();
-                          if (details?.geometry?.location) {
+                          setCoordsOrigen(null);
+                          if (details?.geometry?.location && !details.requires_map) {
                             const lat = details.geometry.location.lat;
                             const lng = details.geometry.location.lng;
                             setCoordsOrigen({ lat, lng });
@@ -1281,11 +1442,15 @@ export default function MapScreen({ route, navigation }) {
                         }}
                         styles={googlePlacesStyles}
                       />
+                      <TouchableOpacity accessibilityRole="button" onPress={() => selectPin('origen', origenTexto, coordsOrigen)}>
+                        <Text style={{ color: '#38bdf8' }}>Ubicar origen en el mapa</Text>
+                      </TouchableOpacity>
                     </View>
 
                     <View style={{ zIndex: 10, flex: isKeyboardVisible ? 1 : undefined }}>
                       <GooglePlacesAutocomplete
                         ListFooterComponent={<OpenStreetMapAttribution />}
+                        key={`destino-${addressInputKey}`}
                         ref={destinoRef}
                         minLength={3}
                         predefinedPlaces={destinosLocales}
@@ -1301,8 +1466,10 @@ export default function MapScreen({ route, navigation }) {
                         debounce={300}
                         onFail={(err) => console.log('Places Destino error:', err)}
                         textInputProps={{
+                          value: destinoTexto,
                           onChangeText: (text) => {
                             if (text === destinoTexto) return;
+                            addressRevision.current.destino++;
                             setDestinoTexto(text);
                             setCoordsDestino(null);
                           },
@@ -1311,7 +1478,10 @@ export default function MapScreen({ route, navigation }) {
                           onSubmitEditing: async () => {
                             Keyboard.dismiss();
                             if (!coordsDestino && destinoTexto && destinoTexto.trim().length > 0) {
-                              const geo = await resolverGeocodificacion(destinoTexto.trim(), true);
+                              const revision = addressRevision.current.destino;
+                              const geo = await resolverGeocodificacion(destinoTexto.trim(), 'destino');
+                              if (revision !== addressRevision.current.destino) return;
+                              if (geo?.center) { selectPin('destino', destinoTexto, geo.center); return; }
                               if (geo) {
                                 setCoordsDestino({ lat: geo.lat, lng: geo.lng });
                                 setDestinoTexto(geo.formattedAddress);
@@ -1322,8 +1492,13 @@ export default function MapScreen({ route, navigation }) {
                         }}
                         onPress={(data, details = null) => {
                           setDestinoTexto(data.description);
+                          addressRevision.current.destino++;
+                          if (details?.requires_map) {
+                            selectPin('destino', /\d/.test(destinoTexto) ? destinoTexto : data.description, details.geometry?.location);
+                          }
                           Keyboard.dismiss();
-                          if (details?.geometry?.location) {
+                          setCoordsDestino(null);
+                          if (details?.geometry?.location && !details.requires_map) {
                             const destLat = details.geometry.location.lat;
                             const destLng = details.geometry.location.lng;
                             setCoordsDestino({ lat: destLat, lng: destLng });
@@ -1357,6 +1532,9 @@ export default function MapScreen({ route, navigation }) {
                         }}
                         styles={googlePlacesStyles}
                       />
+                      <TouchableOpacity accessibilityRole="button" onPress={() => selectPin('destino', destinoTexto, coordsDestino)}>
+                        <Text style={{ color: '#38bdf8' }}>Ubicar destino en el mapa</Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
                 </View>
@@ -1552,13 +1730,9 @@ export default function MapScreen({ route, navigation }) {
                 style={[styles.button, { backgroundColor: estadoViaje.includes('finalizado') ? '#3b82f6' : '#10b981'}]}
                 onPress={() => {
                   if (estadoViaje.includes('finalizado')) {
-                    if (choferAsignado) {
-                      setTripToRate({
-                        viaje_id: viajeId,
-                        chofer: choferAsignado,
-                        origen: origenTexto,
-                        destino: destinoTexto
-                      });
+                    if (ratingAfterClose.current) {
+                      setTripToRate(ratingAfterClose.current);
+                      ratingAfterClose.current = null;
                       setEstrellas(5);
                       setComentarioCalificacion('');
                       setEtiquetasSeleccionadas([]);
@@ -1566,8 +1740,6 @@ export default function MapScreen({ route, navigation }) {
                     }
                     setEstadoViaje(null);
                     setChoferAsignado(null);
-                    setOrigenTexto('');
-                    setDestinoTexto('');
                     setComprobanteBase64(null);
                     setComprobanteUri(null);
                     setComprobanteEnviado(false);

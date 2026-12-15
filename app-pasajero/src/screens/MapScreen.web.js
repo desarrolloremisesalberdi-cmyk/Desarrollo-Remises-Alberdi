@@ -5,9 +5,9 @@ import { RoutePreview } from '../RoutePreview';
 import { useTripQuote } from '../use-trip-quote';
 import { useActiveTrip } from '../use-active-trip';
 import { attachSessionSocket, apiFetch, onSessionLost, sessionToken, sessionHeaders } from '../session';
-import { closePassengerSession, shareTrackingMessage } from '../shared-tracking';
+import { shareTrackingMessage } from '../shared-tracking';
 import { API_URL, GOOGLE_MAPS_API_KEY } from '../config';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, useColorScheme, TextInput, ActivityIndicator, Modal, ScrollView, Image } from 'react-native-web';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import { io } from 'socket.io-client';
@@ -24,6 +24,8 @@ export default function MapScreen({ route, navigation }) {
   const [solicitando, setSolicitando] = useState(false);
   const [estadoViaje, setEstadoViaje] = useState(null);
   const [choferAsignado, setChoferAsignado] = useState(null);
+  const assignedDriver = React.useRef(null);
+  assignedDriver.current = choferAsignado;
   const [viajeId, setViajeId] = useState(null);
   const [mensajeEspera, setMensajeEspera] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
@@ -58,10 +60,24 @@ export default function MapScreen({ route, navigation }) {
   function applyTripEvent(data, phase) {
     const id = data.viaje_id || data.viaje?.id;
     const current = currentTrip.current;
-    if (!id || data.pasajero_id !== user.id || id !== current.id || phase <= current.phase) return false;
-    currentTrip.current = { id, phase };
+    if (!id || String(data.pasajero_id) !== String(user.id) || String(id) !== String(current.id) ||
+        phase <= current.phase || (current.routeCleared && phase < 4)) return false;
+    currentTrip.current = { ...current, id, phase };
     return true;
   }
+
+  function applyTripEnd(data) {
+    if (!applyTripEvent(data, 4)) return false;
+    if (!currentTrip.current.routeCleared) clearTripRoute();
+    currentTrip.current.routeCleared = true;
+    return true;
+  }
+
+  const closedTrips = React.useRef(new Set());
+  const passengerLocation = React.useRef(null);
+  const ratingAfterClose = React.useRef(null);
+  const addressRevision = React.useRef({ origen: 0, destino: 0 });
+  const [addressInputKey, setAddressInputKey] = useState(0);
 
   const [origenTexto, setOrigenTexto] = useState('');
   const [destinoTexto, setDestinoTexto] = useState('');
@@ -117,7 +133,12 @@ export default function MapScreen({ route, navigation }) {
     };
     fetchTarifas();
 
-    socket.on('ride_accepted', (data) => {
+    const listeners = new Map();
+    function listen(event, listener) {
+      listeners.set(event, listener);
+      socket.on(event, listener);
+    }
+    listen('ride_accepted', (data) => {
       // Si el viaje aceptado corresponde a este pasajero
       if (applyTripEvent(data, 2)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
@@ -126,6 +147,7 @@ export default function MapScreen({ route, navigation }) {
           setViajeId(data.viaje_id || data.viaje.id);
         }
         setEstadoViaje(`¡El chofer ${data.chofer.nombre} ${data.chofer.apellido} está en camino!\nMóvil #${data.chofer.numero_movil} - ${data.chofer.vehiculo_modelo} (Patente: ${data.chofer.vehiculo_patente})`);
+        assignedDriver.current = data.chofer;
         setChoferAsignado(data.chofer);
         setReceipt(data.viaje?.metodo_pago === 'transferencia'
           ? { id: data.viaje_id || data.viaje.id, estado: data.viaje.comprobante_estado, alias: data.chofer.datos_pago } : null);
@@ -138,7 +160,7 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_started', (data) => {
+    listen('ride_started', (data) => {
       if (applyTripEvent(data, 3)) {
         setEstadoViaje(`🚘 ¡En viaje! Que disfrutes tu recorrido.`);
         try {
@@ -148,13 +170,13 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('comprobante_validado', data => {
-      if (String(data.viaje_id) !== String(currentTrip.current.id)) return;
+    listen('comprobante_validado', data => {
+      if (closedTrips.current.has(String(data.viaje_id)) || String(data.viaje_id) !== String(currentTrip.current.id)) return;
       setReceipt(previous => previous && { ...previous, estado: data.estado });
     });
 
-    socket.on('ride_finished', (data) => {
-      if (applyTripEvent(data, 4)) {
+    listen('ride_finished', (data) => {
+      if (applyTripEnd(data)) {
         setEstadoViaje(`✅ Viaje finalizado.\nDistancia: ${data.distancia.toFixed(2)} km\n\n💰 Total a pagar: $${data.monto}`);
         setMensajeEspera(null);
         setPaymentData({
@@ -169,8 +191,9 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('toggle_espera', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('toggle_espera', (data) => {
+      if (String(data.pasajero_id) === String(user.id) && data.viaje_id != null &&
+          !closedTrips.current.has(String(data.viaje_id)) && String(data.viaje_id) === String(currentTrip.current.id)) {
         if (data.en_espera) {
           setMensajeEspera(`El chofer está en espera... (${data.minutos} min)`);
         } else {
@@ -179,8 +202,9 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_driver_timeout', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_driver_timeout', (data) => {
+      if (String(data.pasajero_id) === String(user.id) && data.viaje_id != null &&
+          !closedTrips.current.has(String(data.viaje_id)) && String(data.viaje_id) === String(currentTrip.current.id)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setEstadoViaje(null);
         setSolicitando(false);
@@ -190,8 +214,9 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_driver_rejected', (data) => {
-      if (data.pasajero_id === user.id) {
+    listen('ride_driver_rejected', (data) => {
+      if (String(data.pasajero_id) === String(user.id) && data.viaje_id != null &&
+          !closedTrips.current.has(String(data.viaje_id)) && String(data.viaje_id) === String(currentTrip.current.id)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setEstadoViaje(null);
         setSolicitando(false);
@@ -201,8 +226,8 @@ export default function MapScreen({ route, navigation }) {
       }
     });
 
-    socket.on('ride_cancelled', (data) => {
-      if (applyTripEvent(data, 4)) {
+    listen('ride_cancelled', (data) => {
+      if (applyTripEnd(data)) {
         if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
         setEstadoViaje(null);
         setSolicitando(false);
@@ -217,14 +242,7 @@ export default function MapScreen({ route, navigation }) {
 
     return () => {
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-      socket.off('ride_accepted');
-      socket.off('comprobante_validado');
-      socket.off('ride_started');
-      socket.off('ride_finished');
-      socket.off('toggle_espera');
-      socket.off('ride_driver_timeout');
-      socket.off('ride_driver_rejected');
-      socket.off('ride_cancelled');
+      for (const [event, listener] of listeners) socket.off(event, listener);
     };
   }, [user.id]);
 
@@ -235,7 +253,7 @@ export default function MapScreen({ route, navigation }) {
     if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     try {
       if (viajeId) {
-        await apiFetch(`${API_URL}/api/viajes/cancel`, {
+        const response = await apiFetch(`${API_URL}/api/viajes/cancel`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -244,9 +262,14 @@ export default function MapScreen({ route, navigation }) {
             cancelado_por: 'pasajero'
           })
         });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error('Cancelación rechazada');
+        if (!applyTripEnd({ viaje_id: viajeId, pasajero_id: user.id })) return;
       }
     } catch (e) {
       console.log('Error al cancelar viaje:', e);
+      notify('error', 'No se pudo confirmar la cancelación del viaje.');
+      return;
     }
     setEstadoViaje(null);
     setSolicitando(false);
@@ -348,14 +371,10 @@ export default function MapScreen({ route, navigation }) {
               gap: 3,
               cursor: 'pointer'
             }} 
-            onPress={async () => {
-              await closePassengerSession();
-              if (window.localStorage) window.localStorage.removeItem('pasajero_user');
-              navigation.replace('Login');
-            }}
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('Profile', { user })}
           >
-            <Text style={{ fontSize: 11 }}>🚪</Text>
-            <Text style={{ color: '#f87171', fontWeight: '700', fontSize: 11 }}>Salir</Text>
+            <Text style={{ color: '#f8fafc', fontWeight: '700', fontSize: 11 }}>Perfil</Text>
           </TouchableOpacity>
         </View>
       )
@@ -379,13 +398,46 @@ export default function MapScreen({ route, navigation }) {
   const [coordsOrigen, setCoordsOrigen] = useState(null);
   const [coordsDestino, setCoordsDestino] = useState(null);
   const [tripStage, setTripStage] = useState(null);
+  function clearTripRoute() {
+    closedTrips.current.add(String(currentTrip.current.id));
+    const driver = assignedDriver.current;
+    if (driver) {
+      const { id, nombre, apellido, foto_url, numero_movil, vehiculo_modelo, vehiculo_patente } = driver;
+      ratingAfterClose.current = {
+        viaje_id: currentTrip.current.id,
+        chofer: { id, nombre, apellido, foto_url, numero_movil, vehiculo_modelo, vehiculo_patente },
+      };
+    }
+    assignedDriver.current = null;
+    addressRevision.current.origen++;
+    addressRevision.current.destino++;
+    setAddressInputKey(key => key + 1);
+    setTripStage(null);
+    setCoordsOrigen(passengerLocation.current?.coords ?? null);
+    setOrigenTexto(passengerLocation.current?.label ?? '');
+    setUsandoUbicacionActual(Boolean(passengerLocation.current));
+    setCoordsDestino(null);
+    setDestinoTexto('');
+    setChoferAsignado(null);
+    setChoferEsperado(null);
+    setMensajeEspera(null);
+    setSolicitando(false);
+    setPaymentData(null);
+    setSegundosRestantes(60);
+    setCoordsOrigenSim(null);
+    setCoordsDestinoSim(null);
+    setMinutosEsperaSimulados('');
+    setReceipt(null);
+    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+  }
+
   const driving = ['en_camino', 'en_viaje', 'en_curso'].includes(tripStage);
-  const quote = useTripQuote(coordsOrigen, coordsDestino, { enabled: !driving });
+  const quote = useTripQuote(coordsOrigen, coordsDestino, { enabled: !driving, scope: addressInputKey });
   const position = driving && !choferAsignado?.ubicacion_desactualizada && choferAsignado?.lat != null && choferAsignado?.lng != null
     ? { lat: Math.round(Number(choferAsignado.lat) * 1000) / 1000, lng: Math.round(Number(choferAsignado.lng) * 1000) / 1000 } : null;
-  const liveRoute = useTripQuote(position, tripStage === 'en_camino' ? coordsOrigen : coordsDestino, { routeOnly: true, enabled: driving });
-  const routeView = driving ? liveRoute : quote;
-  const simulation = useTripQuote(coordsOrigenSim || coordsOrigen, coordsDestinoSim || coordsDestino, { waiting: Number(minutosEsperaSimulados) || 0, simulateOnly: true });
+  const liveRoute = useTripQuote(position, tripStage === 'en_camino' ? coordsOrigen : coordsDestino, { routeOnly: true, enabled: driving, scope: addressInputKey });
+  const routeView = coordsDestino ? (driving ? liveRoute : quote) : null;
+  const simulation = useTripQuote(coordsOrigenSim || coordsOrigen, coordsDestinoSim || coordsDestino, { waiting: Number(minutosEsperaSimulados) || 0, simulateOnly: true, scope: addressInputKey });
   const routeCoordinates = routeView?.ruta?.coordinates;
 
   const [obteniendoUbicacion, setObteniendoUbicacion] = useState(false);
@@ -393,24 +445,24 @@ export default function MapScreen({ route, navigation }) {
   const origenRef = React.useRef(null);
   const destinoRef = React.useRef(null);
 
+
+
   const resolverGeocodificacion = async (direccion) => {
-    if (!direccion || !direccion.trim()) return null;
-    const query = direccion.trim();
+    const query = direccion?.trim();
+    if (!query) return null;
     try {
-      const url = `${API_URL}/api/maps/geocode/json?address=${encodeURIComponent(query)}`;
-      const res = await apiFetch(url);
-      const data = await res.json();
-      if (data.status === 'OK' && data.results && data.results.length > 0) {
-        const item = data.results[0];
-        const { lat, lng } = item.geometry.location;
-        return {
-          lat,
-          lng,
-          formattedAddress: item.formatted_address || query
-        };
+      const response = await apiFetch(`${API_URL}/api/maps/geocode/json?address=${encodeURIComponent(query)}`);
+      if (response.ok) {
+        const data = await response.json();
+        const item = Object.hasOwn(data, 'resolved') ? data.resolved
+          : data.results?.length === 1 ? data.results[0] : null;
+        if (item?.geometry?.location && !item.requires_map) {
+          return { ...item.geometry.location, formattedAddress: item.formatted_address || query };
+        }
+        if (Object.hasOwn(data, 'resolved')) return null;
       }
-    } catch (e) {
-      console.warn('Error resolviendo geocodificación web:', e);
+    } catch (error) {
+      console.warn('Error resolviendo direcciones:', error);
     }
     return null;
   };
@@ -424,10 +476,10 @@ export default function MapScreen({ route, navigation }) {
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const { latitude, longitude } = pos.coords;
-        setCoordsOrigen({ lat: latitude, lng: longitude });
-        setUsandoUbicacionActual(true);
-
         const direccionTexto = 'Mi ubicación actual';
+        passengerLocation.current = { coords: { lat: latitude, lng: longitude }, label: direccionTexto };
+        setCoordsOrigen(passengerLocation.current.coords);
+        setUsandoUbicacionActual(true);
         setOrigenTexto(direccionTexto);
         if (origenRef.current) {
           origenRef.current.setAddressText(direccionTexto);
@@ -453,7 +505,9 @@ export default function MapScreen({ route, navigation }) {
     let cDestino = coordsDestino;
 
     if (!cOrigen && origenTexto && origenTexto.trim().length > 0) {
+      const revision = addressRevision.current.origen;
       const geoOrigen = await resolverGeocodificacion(origenTexto.trim());
+      if (revision !== addressRevision.current.origen) return;
       if (geoOrigen) {
         cOrigen = { lat: geoOrigen.lat, lng: geoOrigen.lng };
         setCoordsOrigen(cOrigen);
@@ -468,7 +522,9 @@ export default function MapScreen({ route, navigation }) {
     }
 
     if (!cDestino && destinoTexto && destinoTexto.trim().length > 0) {
+      const revision = addressRevision.current.destino;
       const geoDestino = await resolverGeocodificacion(destinoTexto.trim());
+      if (revision !== addressRevision.current.destino) return;
       if (geoDestino) {
         cDestino = { lat: geoDestino.lat, lng: geoDestino.lng };
         setCoordsDestino(cDestino);
@@ -492,7 +548,7 @@ export default function MapScreen({ route, navigation }) {
 
       // 1. Intentar el endpoint de choferes cercanos
       try {
-        const res = await apiFetch(`${API_URL}/api/choferes/cercanos?lat=${coordsOrigen.lat}&lng=${coordsOrigen.lng}&limit=5`);
+        const res = await apiFetch(`${API_URL}/api/choferes/cercanos?lat=${cOrigen.lat}&lng=${cOrigen.lng}&limit=5`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && Array.isArray(data.choferes) && data.choferes.length > 0) {
@@ -509,8 +565,8 @@ export default function MapScreen({ route, navigation }) {
         if (resAll.ok) {
           const dataAll = await resAll.json();
           if (dataAll.success && Array.isArray(dataAll.choferes)) {
-            const originLat = coordsOrigen && coordsOrigen.lat ? parseFloat(coordsOrigen.lat) : -33.044167;
-            const originLng = coordsOrigen && coordsOrigen.lng ? parseFloat(coordsOrigen.lng) : -61.168056;
+            const originLat = cOrigen.lat;
+            const originLng = cOrigen.lng;
 
             const onlineDrivers = dataAll.choferes.filter(ch => 
               (ch.is_online || ch.estado === 'libre') && 
@@ -574,9 +630,14 @@ export default function MapScreen({ route, navigation }) {
       
       const data = await response.json();
       if (data.success) {
+        if (data.viaje?.id && closedTrips.current.has(String(data.viaje.id))) return;
         if (data.viaje && data.viaje.id) {
-          currentTrip.current = { id: data.viaje.id, phase: 1 };
+          if (String(currentTrip.current.id) !== String(data.viaje.id)) {
+            ratingAfterClose.current = null;
+            currentTrip.current = { id: data.viaje.id, phase: 1 };
+          }
           setViajeId(data.viaje.id);
+          void refreshTrip();
         }
         if (choferDestinado) {
           setChoferEsperado(choferDestinado);
@@ -641,9 +702,14 @@ export default function MapScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
+        if (data.viaje?.id && closedTrips.current.has(String(data.viaje.id))) return;
         if (data.viaje && data.viaje.id) {
-          currentTrip.current = { id: data.viaje.id, phase: 1 };
+          if (String(currentTrip.current.id) !== String(data.viaje.id)) {
+            ratingAfterClose.current = null;
+            currentTrip.current = { id: data.viaje.id, phase: 1 };
+          }
           setViajeId(data.viaje.id);
+          void refreshTrip();
         }
         setEstadoViaje(`¡Viaje a ${destinoFijo.nombre} solicitado! Esperando a que un chofer acepte...`);
       } else {
@@ -656,9 +722,13 @@ export default function MapScreen({ route, navigation }) {
     }
   };
 
-  useActiveTrip(socket, ({ viaje, chofer }) => {
-    setTripStage(viaje?.estado || null);
+  const refreshTrip = useActiveTrip(socket, ({ viaje, chofer }) => {
     if (!viaje) {
+      const current = currentTrip.current;
+      if (current.id != null && !current.routeCleared) {
+        currentTrip.current = { ...current, routeCleared: true };
+        clearTripRoute();
+      }
       if (viajeId && (solicitando || choferAsignado) && !estadoViaje?.includes('finalizado')) {
         setSolicitando(false);
         setChoferEsperado(null);
@@ -670,8 +740,11 @@ export default function MapScreen({ route, navigation }) {
     }
     const pendiente = viaje.estado === 'solicitado';
     const phase = pendiente ? 1 : viaje.estado === 'en_camino' ? 2 : 3;
-    if (currentTrip.current.id === viaje.id && phase < currentTrip.current.phase) return;
+    const current = currentTrip.current;
+    if (closedTrips.current.has(String(viaje.id))) return;
+    if (String(current.id) === String(viaje.id) && (current.routeCleared || phase < current.phase)) return;
     currentTrip.current = { id: viaje.id, phase };
+    setTripStage(viaje.estado);
     setViajeId(viaje.id);
     setSolicitando(pendiente);
     setOrigenTexto(viaje.origen_direccion || '');
@@ -685,6 +758,7 @@ export default function MapScreen({ route, navigation }) {
     if (!pendiente && chofer) {
       setReceipt(viaje.metodo_pago === 'transferencia'
         ? { id: viaje.id, estado: viaje.comprobante_estado, alias: chofer.datos_pago } : null);
+      assignedDriver.current = chofer;
       setChoferAsignado(previous => ({ ...(previous?.id === chofer.id ? previous : {}), ...chofer }));
       setChoferEsperado(null);
     }
@@ -760,7 +834,7 @@ export default function MapScreen({ route, navigation }) {
       });
       const data = await response.json();
       if (data.success) {
-        const choferFinal = choferAsignado;
+        const choferFinal = ratingAfterClose.current?.chofer;
         const vId = paymentData.viaje_id || viajeId;
         const montoFinal = paymentData.monto;
         setPaymentData(null);
@@ -768,6 +842,7 @@ export default function MapScreen({ route, navigation }) {
         setSolicitando(false);
         
         if (choferFinal) {
+          ratingAfterClose.current = null;
           setTripToRate({
             viaje_id: vId,
             chofer: choferFinal,
@@ -999,12 +1074,19 @@ export default function MapScreen({ route, navigation }) {
                   <View style={{ zIndex: 20, marginBottom: 10 }}>
                     <GooglePlacesAutocomplete
                       ListFooterComponent={<OpenStreetMapAttribution />}
-                      ref={origenRef}
+                      key={`origen-${addressInputKey}`}
+                        ref={origenRef}
+                      minLength={3}
+                      debounce={300}
                       placeholder="¿Dónde te buscamos?"
                       fetchDetails={true}
                       textInputProps={{
+                          value: origenTexto,
                         onChangeText: (text) => {
+                          if (text === origenTexto) return;
+                            addressRevision.current.origen++;
                           setOrigenTexto(text);
+                          setCoordsOrigen(null);
                           if (usandoUbicacionActual) setUsandoUbicacionActual(false);
                         },
                         placeholderTextColor: '#64748b'
@@ -1012,7 +1094,7 @@ export default function MapScreen({ route, navigation }) {
                       onPress={(data, details = null) => {
                         setUsandoUbicacionActual(false);
                         setOrigenTexto(data.description);
-                        setCoordsOrigen({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
+                        setCoordsOrigen(details?.geometry?.location && !details.requires_map ? details.geometry.location : null);
                       }}
                       query={{
 
@@ -1035,21 +1117,25 @@ export default function MapScreen({ route, navigation }) {
                   <View style={{ zIndex: 10 }}>
                     <GooglePlacesAutocomplete
                       ListFooterComponent={<OpenStreetMapAttribution />}
-                      ref={destinoRef}
+                      key={`destino-${addressInputKey}`}
+                        ref={destinoRef}
                       placeholder="¿A dónde vas?"
+                      minLength={3}
+                      debounce={300}
                       fetchDetails={true}
                       textInputProps={{
+                          value: destinoTexto,
                         onChangeText: (text) => {
                           if (text === destinoTexto) return;
+                            addressRevision.current.destino++;
                           setDestinoTexto(text);
                           setCoordsDestino(null);
                         },
                         placeholderTextColor: '#64748b'
                       }}
                       onPress={(data, details = null) => {
-                        if (!details?.geometry?.location) return;
                         setDestinoTexto(data.description);
-                        setCoordsDestino({ lat: details.geometry.location.lat, lng: details.geometry.location.lng });
+                        setCoordsDestino(details?.geometry?.location && !details.requires_map ? details.geometry.location : null);
                       }}
                       query={{
 
@@ -1108,22 +1194,16 @@ export default function MapScreen({ route, navigation }) {
               style={[styles.button, { backgroundColor: estadoViaje.includes('finalizado') ? '#3b82f6' : '#10b981'}]} 
               onPress={() => {
                 if (estadoViaje.includes('finalizado')) {
-                  if (choferAsignado) {
-                    setTripToRate({
-                      viaje_id: viajeId,
-                      chofer: choferAsignado,
-                      origen: origenTexto,
-                      destino: destinoTexto
-                    });
-                    setEstrellas(5);
+                  if (ratingAfterClose.current) {
+                      setTripToRate(ratingAfterClose.current);
+                      ratingAfterClose.current = null;
+                      setEstrellas(5);
                     setComentarioCalificacion('');
                     setEtiquetasSeleccionadas([]);
                     setModalCalificacion(true);
                   }
                   setEstadoViaje(null);
                   setChoferAsignado(null);
-                  setOrigenTexto('');
-                  setDestinoTexto('');
                 }
               }}
             >
