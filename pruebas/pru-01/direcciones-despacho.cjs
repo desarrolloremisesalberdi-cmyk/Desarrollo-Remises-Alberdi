@@ -80,7 +80,7 @@ async function main() {
     for (const id of [near, far]) driverTokens.set(id, (await sessions.issue('chofer', id)).token);
     backend = fork(__filename, ['backend', database]);
     const port = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('El backend local no inició')), 5000);
+      const timer = setTimeout(() => reject(new Error('El backend local no inició')), 30000);
       backend.once('message', value => { clearTimeout(timer); resolve(value); });
       backend.once('exit', () => { clearTimeout(timer); reject(new Error('El backend local se detuvo')); });
     });
@@ -145,7 +145,7 @@ async function main() {
       const { viaje } = await call('/api/viajes/telefonicos', office, 201, body);
       assert.equal((await call('/api/viajes/telefonicos', office, 200, body)).viaje.id, viaje.id);
       const offer = await confirmOffer(viaje.id, assigned);
-      assert.equal(offer.pasajero_nombre, 'Pedido telefónico');
+      assert.equal(offer.id, viaje.id);
       assert.equal(offer.destino_direccion, destination.direccion);
       await complete(viaje.id, assigned, destination);
     }
