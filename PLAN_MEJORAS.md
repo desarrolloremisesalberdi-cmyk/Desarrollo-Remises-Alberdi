@@ -1,6 +1,6 @@
 # Plan de mejoras de Radio Taxis Alberdi V2
 
-Última actualización general · 2026-12-15
+Última actualización general · 2026-12-17
 
 | Total | Pendientes | En desarrollo | Implementadas | Verificadas | Bloqueadas | Avance |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -341,8 +341,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · AUT-01, VIA-01
 - **Criterios de aceptación** · Un operador autorizado carga y asigna el pedido con trazabilidad para consulta y cierre.
 - **Pruebas necesarias** · Pedido telefónico con móvil disponible, suspensión, reasignación, cierre manual y conciliación.
-- **Resultado de las pruebas** · El panel compiló en modo test y el servidor local entregó el rótulo «Marcar ocupado por llamada». El control existente cambia la disponibilidad del móvil. Falta crear, asignar, recuperar y cerrar un pedido telefónico con registro persistente y auditoría. Migración aditiva 014. PostgreSQL local y API: alta automática y manual, idempotencia, rechazo, reasignación, cierre con importe real, cancelación y auditoría. Compiló el panel. Pendientes aplicación en Supabase y recorrido físico.
-- **Última actualización** · 2026-12-04
+- **Resultado de las pruebas** · El panel compiló en modo test y el servidor local entregó el rótulo «Marcar ocupado por llamada». El control existente cambia la disponibilidad del móvil. Falta crear, asignar, recuperar y cerrar un pedido telefónico con registro persistente y auditoría. Migración aditiva 014. PostgreSQL local y API: alta automática y manual, idempotencia, rechazo, reasignación, cierre con importe real, cancelación y auditoría. Compiló el panel. Pendientes aplicación en Supabase y recorrido físico. El 2026-12-17 se trasladó Pedidos Telefónicos al menú lateral (`/pedidos-telefonicos`) como vista independiente para preservar el tamaño del Mapa en Vivo, se integró el calculador de costo unificado mediante `POST /api/viajes/estimacion` (mismo criterio OSRM y `estimateFare` de Chofer y Pasajero, con espera, tarifa jubilado y destino fijo), y se aseguró `comision_admin = 0` en `/api/viajes/finish` y `/api/viajes/force-close` para viajes de `despacho_telefonico`. Verificación local en Windows: sintaxis backend (`node -c`), `node pruebas/pru-01/rutas.cjs` (18 comprobaciones) y compilación Vite de `web-operador` (`vite build --mode test --configLoader native`, 1,01 s) satisfactorios. Pendientes despliegue autorizado y prueba en producción.
+- **Última actualización** · 2026-12-17
 
 ### OPE-04
 
@@ -365,8 +365,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · AUT-01, BDD-02, OPE-02
 - **Criterios de aceptación** · El detalle paginado y los totales concilian para períodos antiguos y recientes aunque el volumen exceda 500 viajes.
 - **Pruebas necesarias** · Más de 500 viajes, cambios de semana, quincena y mes, filtros, pagos mixtos y conciliación.
-- **Resultado de las pruebas** · Windows y PostgreSQL local: 502 viajes ficticios, 11 páginas, límites de quincena, filtros, pagos mixtos, acceso autenticado y totales conciliados. Compiló el panel. El historial del chofer mantiene su contrato. Pendiente validar controles del panel en uso real.
-- **Última actualización** · 2026-12-04
+- **Resultado de las pruebas** · Windows y PostgreSQL local: 502 viajes ficticios, 11 páginas, límites de quincena, filtros, pagos mixtos, acceso autenticado y totales conciliados. Compiló el panel. El historial del chofer mantiene su contrato. Pendiente validar controles del panel en uso real. El 2026-12-17 se agregó el filtro opcional `origen=app|operador` en `GET /api/finanzas/admin` (conservando compatibilidad sin parámetro) y dos solapas independientes en `Finances.jsx` («Viajes por App» con comisión agencia y «Pedidos del Operador» sin comisión de aplicación / 0%). Compilación Vite satisfactoria y sintaxis backend verificada. Pendientes prueba integrada con base de datos y despliegue autorizado.
+- **Última actualización** · 2026-12-17
 
 ### PUB-01
 
@@ -441,8 +441,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · TAR-01, MAP-01
 - **Criterios de aceptación** · Chofer y pasajero ven la misma estimación para la misma solicitud. La interfaz distingue estimación y total definitivo y explica las diferencias con el desglose. Los tres valores aparecen antes de confirmar, se actualizan si cambia la ruta o tarifa aplicable y se contrastan con la respuesta del backend sin confundir estimación y cobro final.
 - **Pruebas necesarias** · Paridad web y móvil, destino fijo, jubilado, interurbano, cambios de tarifa, redondeo y ruta no disponible. Web y Android · comparar ruta, duración e importe para viaje urbano e interurbano, edición de destino y cambio de tarifa.
-- **Resultado de las pruebas** · Persistencia versionada conservada. Cotización de destinos fijos exige coincidencia con coordenadas verificadas. El catálogo local tiene cuatro destinos sin coordenadas. El panel compiló en modo test y marca los destinos que requieren coordenadas para cotizar. Quedan pendientes el relevamiento, la carga autorizada y los recorridos reales de ese catálogo.
-- **Última actualización** · 2026-12-04
+- **Resultado de las pruebas** · Persistencia versionada conservada. Cotización de destinos fijos exige coincidencia con coordenadas verificadas. El catálogo local tiene cuatro destinos sin coordenadas. El panel compiló en modo test y marca los destinos que requieren coordenadas para cotizar. Quedan pendientes el relevamiento, la carga autorizada y los recorridos reales de ese catálogo. El 2026-12-17 se habilitó `POST /api/viajes/estimacion` para roles `operador` y `administrador` (sin emitir cotización en `cotizaciones_viaje` ni consultar `usuarios` con UUID de operador) para unificar el calculador de Pedidos Telefónicos con App Chofer y Pasajero. Pendiente prueba integrada y despliegue autorizado.
+- **Última actualización** · 2026-12-17
 
 ## Persistencia de viajes en segundo plano
 

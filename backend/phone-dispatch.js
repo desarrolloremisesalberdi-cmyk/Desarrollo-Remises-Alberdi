@@ -39,6 +39,7 @@ function installPhoneDispatch(app, { db, transactional, emitOperational, validId
     if (!await ready()) return res.status(503).json({ success: false, error: 'Despacho telefónico pendiente de activación' });
     const { rows } = await db.query(
       `SELECT v.id, v.estado, v.origen_direccion, v.destino_direccion, v.chofer_id,
+              v.origen_lat, v.origen_lng, v.destino_lat, v.destino_lng,
               v.oferta_chofer_id, v.oferta_vence_en,
               (v.estado = 'solicitado' AND v.oferta_vence_en > now() AND v.oferta_chofer_id IS NOT NULL) AS oferta_vigente,
               c.numero_movil

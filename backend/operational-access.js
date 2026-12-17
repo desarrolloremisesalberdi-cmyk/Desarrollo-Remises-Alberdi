@@ -79,7 +79,8 @@ function installOperationalAccess(app, { db, sessions }) {
   allow('GET', ['/api/viajes/activo'], participants);
   allow('GET', ['/api/viajes/telefonicos'], office);
   allow('POST', ['/api/viajes/telefonicos', '/api/viajes/telefonicos/reasignar'], office);
-  allow('POST', ['/api/viajes/ruta', '/api/viajes/estimacion'], participants);
+  allow('POST', ['/api/viajes/ruta'], participants);
+  allow('POST', ['/api/viajes/estimacion'], all);
   allow('GET', ['/api/choferes/:id/calificaciones'], ['chofer', ...office], (req, id) => staff(req) || self(req, id));
   allow('POST', ['/api/viajes/request'], ['pasajero'], req => {
     if (req.body?.usuario_id && !self(req, req.body.usuario_id)) return false;

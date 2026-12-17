@@ -1003,6 +1003,12 @@ app.post('/api/viajes/start', transactional(async (req, res) => {
   }
 }));
 
+async function isOperatorDispatchedTrip(tripId) {
+  if (!await phoneDispatch.ready()) return false;
+  const { rows } = await db.query('SELECT 1 FROM despacho_telefonico WHERE viaje_id = $1', [tripId]);
+  return rows.length > 0;
+}
+
 // Finalizar un viaje (Chofer pasa a Libre)
 app.post('/api/viajes/finish', transactional(async (req, res) => {
   const { viaje_id, chofer_id, fin_lat, fin_lng } = req.body;
@@ -1013,7 +1019,9 @@ app.post('/api/viajes/finish', transactional(async (req, res) => {
     if (viajeRes.rows.length === 0) return res.json({ success: false, error: 'Viaje no encontrado' });
     const viaje = viajeRes.rows[0];
 
-    const userRes = await db.query('SELECT es_jubilado FROM usuarios WHERE id = $1', [viaje.usuario_id]);
+    const userRes = viaje.usuario_id != null
+      ? await db.query('SELECT es_jubilado FROM usuarios WHERE id = $1', [viaje.usuario_id])
+      : { rows: [] };
     const esJubilado = userRes.rows.length > 0 ? userRes.rows[0].es_jubilado : false;
 
     const choferRes = await db.query('SELECT datos_pago FROM choferes WHERE id = $1', [chofer_id]);
@@ -1054,8 +1062,11 @@ app.post('/api/viajes/finish', transactional(async (req, res) => {
     
     // Redondear el monto a entero (o 2 decimales, pero general es mejor entero para cobrar)
     montoCalculado = Math.round(montoCalculado);
-    
-    const comisionAdmin = Math.round(montoCalculado * (parseFloat(tarifas.porcentaje_comision_agencia) / 100));
+
+    const esPedidoOperador = await isOperatorDispatchedTrip(viaje_id);
+    const comisionAdmin = esPedidoOperador
+      ? 0
+      : Math.round(montoCalculado * (parseFloat(tarifas.porcentaje_comision_agencia) / 100));
 
     // 6. Actualizar Viaje
     const result = await db.query(
@@ -1344,8 +1355,11 @@ app.post('/api/viajes/force-close', transactional(async (req, res) => {
     const tarifasRes = await db.query('SELECT * FROM tarifas ORDER BY id DESC LIMIT 1');
     const tarifas = tarifasRes.rows[0];
 
-    // Calcula comision
-    const comisionAdmin = monto_manual * (tarifas.porcentaje_comision_agencia / 100);
+    // Calcula comision (0% para pedidos generados por el operador / base telefónica)
+    const esPedidoOperador = await isOperatorDispatchedTrip(viaje_id);
+    const comisionAdmin = esPedidoOperador
+      ? 0
+      : monto_manual * (tarifas.porcentaje_comision_agencia / 100);
 
     const result = await db.query(
       `UPDATE viajes 
@@ -1431,8 +1445,9 @@ app.post('/api/viajes/ruta', async (req, res) => {
 
 app.post('/api/viajes/estimacion', async (req, res) => {
   const body = req.body || {};
+  const isOffice = ['operador', 'administrador'].includes(req.identity.role);
   let from = routePoint(body.origen), to = routePoint(body.destino);
-  let passenger = req.identity.id, fixedId = body.destino_fijo_id ?? null;
+  let passenger = isOffice ? null : req.identity.id, fixedId = body.destino_fijo_id ?? null;
   if (req.identity.role === 'chofer') {
     if (!validEntityId(body.viaje_id)) return res.status(400).json({ success: false });
     const { rows: [trip] } = await db.query(
@@ -1459,7 +1474,7 @@ app.post('/api/viajes/estimacion', async (req, res) => {
   if (fixedId !== null && (!fixed || fixed.destination.lat !== to.lat || fixed.destination.lng !== to.lng)) {
     return res.status(422).json({ success: false, error: 'Este destino fijo necesita coordenadas verificadas en el catálogo.' });
   }
-  if (req.identity.role === 'pasajero') {
+  if (req.identity.role === 'pasajero' || isOffice) {
     const coverage = await coverageConfig(db);
     if (!withinCoverage(from, coverage) || !withinCoverage(to, coverage)) {
       return res.status(422).json({ success: false, error: 'El origen y el destino deben estar dentro de la cobertura.' });
@@ -1469,18 +1484,21 @@ app.post('/api/viajes/estimacion', async (req, res) => {
   if (!ruta) return res.status(422).json({ success: false, error: 'No hay una ruta por calles disponible.' });
   const [{ rows: [tariff] }, { rows: [user] }] = await Promise.all([
     db.query('SELECT * FROM tarifas ORDER BY id DESC LIMIT 1'),
-    db.query('SELECT es_jubilado FROM usuarios WHERE id = $1', [passenger]),
+    !isOffice && passenger != null
+      ? db.query('SELECT es_jubilado FROM usuarios WHERE id = $1', [passenger])
+      : Promise.resolve({ rows: [] }),
   ]);
   if (!tariff) return res.status(422).json({ success: false, error: 'Tarifa no disponible.' });
   const interurban = ruta.distanceMeters > 15000 || calculateDistance(from.lat, from.lng, -33.044167, -61.168056, 1) > 15;
-  const waitingMinutes = req.identity.role === 'pasajero' ? body.espera_minutos ?? 0 : 0;
+  const waitingMinutes = (req.identity.role === 'pasajero' || isOffice) ? (body.espera_minutos ?? 0) : 0;
   if (!Number.isFinite(waitingMinutes) || waitingMinutes < 0 || waitingMinutes > 1440) {
     return res.status(400).json({ success: false, error: 'Tiempo de espera inválido.' });
   }
-  const estimacion = estimateFare({ tariff, meters: ruta.distanceMeters, fixed: fixed?.price, retired: user?.es_jubilado, interurban, waitingMinutes });
+  const retired = isOffice ? body.es_jubilado === true : Boolean(user?.es_jubilado);
+  const estimacion = estimateFare({ tariff, meters: ruta.distanceMeters, fixed: fixed?.price, retired, interurban, waitingMinutes });
   if (!estimacion) return res.status(422).json({ success: false, error: 'Tarifa no disponible.' });
   const cotizacion = req.identity.role === 'pasajero' && body.solo_simular !== true && waitingMinutes === 0 && await quotesAvailable(db)
-    ? await issueQuote(db, passenger, { version: 1, from, to, fixedId, retired: Boolean(user?.es_jubilado),
+    ? await issueQuote(db, passenger, { version: 1, from, to, fixedId, retired,
       waitingMinutes, tariff, fixedPrice: fixed?.price ?? null, route: ruta, estimate: estimacion }, quoteSeconds) : null;
   res.json({ success: true, ruta, estimacion, ...(cotizacion && { cotizacion }) });
 });
@@ -1571,7 +1589,7 @@ app.get('/api/choferes', async (req, res) => {
 
 // Endpoint de Finanzas / Historial de Viajes para Admin
 app.get('/api/finanzas/admin', async (req, res) => {
-  const { desde, hasta, chofer, pasajero, pagina = '1' } = req.query;
+  const { desde, hasta, chofer, pasajero, origen, pagina = '1' } = req.query;
   const page = Number(pagina);
   const pageSize = 50;
   const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
@@ -1579,22 +1597,39 @@ app.get('/api/finanzas/admin', async (req, res) => {
   if (typeof pagina !== 'string' || !/^\d+$/.test(pagina) || !Number.isSafeInteger(page * pageSize) || page < 1 ||
       ((desde !== undefined || hasta !== undefined) && (!validDate(desde) || !validDate(hasta) || desde >= hasta)) ||
       (chofer !== undefined && chofer !== 'sin_asignar' && (typeof chofer !== 'string' || !validEntityId(chofer))) ||
-      (pasajero !== undefined && (typeof pasajero !== 'string' || pasajero.length > 120))) {
+      (pasajero !== undefined && (typeof pasajero !== 'string' || pasajero.length > 120)) ||
+      (origen !== undefined && (typeof origen !== 'string' || !['app', 'operador'].includes(origen)))) {
     return res.status(400).json({ success: false, error: 'Filtros de finanzas inválidos' });
   }
   try {
+    const hasPhoneDispatch = await phoneDispatch.ready();
+    if (!hasPhoneDispatch && origen === 'operador') {
+      return res.json({
+        success: true, viajes: [], registros: 0, pagina: page, porPagina: pageSize,
+        totales: { finalizados: 0, recaudacion: 0, comision: 0, digital: 0, efectivo: 0 },
+      });
+    }
+    const operatorExpr = hasPhoneDispatch
+      ? 'EXISTS (SELECT 1 FROM despacho_telefonico p WHERE p.viaje_id = viajes.id)'
+      : 'FALSE';
+    const originClause = hasPhoneDispatch
+      ? "AND ($7::text IS NULL OR ($7 = 'operador' AND EXISTS (SELECT 1 FROM despacho_telefonico p WHERE p.viaje_id = viajes.id)) OR ($7 = 'app' AND NOT EXISTS (SELECT 1 FROM despacho_telefonico p WHERE p.viaje_id = viajes.id)))"
+      : 'AND ($7::text IS NULL OR $7 = \'app\')';
     const result = await db.query(`
       WITH filtrados AS (
-        SELECT * FROM viajes
+        SELECT viajes.*, (${operatorExpr}) AS es_operador FROM viajes
         WHERE ($1::timestamptz IS NULL OR created_at >= $1 AND created_at < $2::timestamptz)
           AND ($3::text IS NULL OR ($3 = 'sin_asignar' AND chofer_id IS NULL) OR chofer_id::text = $3)
           AND ($6::text IS NULL OR EXISTS (
             SELECT FROM usuarios u WHERE u.id = viajes.usuario_id
               AND strpos(lower(concat_ws(' ', u.nombre, u.apellido)), lower($6)) > 0
           ))
+          ${originClause}
       ),
       detalle AS (
-      SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado, v.comision_admin, v.distancia_km,
+      SELECT v.id, v.chofer_id, v.usuario_id, v.estado, v.monto_calculado,
+             CASE WHEN v.es_operador THEN 0 ELSE v.comision_admin END AS comision_admin,
+             v.es_operador, v.distancia_km,
              v.origen_direccion, to_jsonb(v)->>'destino_direccion' AS destino_direccion,
              v.metodo_pago, (v.comprobante_url IS NOT NULL) AS tiene_comprobante, v.comprobante_estado, v.created_at as fecha,
              c.nombre as chofer_nombre, c.apellido as chofer_apellido, c.numero_movil,
@@ -1609,13 +1644,13 @@ app.get('/api/finanzas/admin', async (req, res) => {
              count(*) AS registros,
              count(*) FILTER (WHERE estado = 'finalizado') AS finalizados,
              coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'), 0) AS recaudacion,
-             coalesce(sum(comision_admin) FILTER (WHERE estado = 'finalizado'), 0) AS comision,
+             coalesce(sum(CASE WHEN es_operador THEN 0 ELSE comision_admin END) FILTER (WHERE estado = 'finalizado'), 0) AS comision,
              coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'
                AND metodo_pago IN ('mercadopago', 'transferencia')), 0) AS digital,
              coalesce(sum(monto_calculado) FILTER (WHERE estado = 'finalizado'
                AND coalesce(metodo_pago, '') NOT IN ('mercadopago', 'transferencia')), 0) AS efectivo
       FROM filtrados
-    `, [desde ?? null, hasta ?? null, chofer ?? null, pageSize, (page - 1) * pageSize, pasajero?.trim() || null]);
+    `, [desde ?? null, hasta ?? null, chofer ?? null, pageSize, (page - 1) * pageSize, pasajero?.trim() || null, origen ?? null]);
     const { viajes, registros, finalizados, recaudacion, comision, digital, efectivo } = result.rows[0];
     res.json({ success: true, viajes, registros: Number(registros), pagina: page, porPagina: pageSize,
       totales: { finalizados: Number(finalizados), recaudacion, comision, digital, efectivo } });

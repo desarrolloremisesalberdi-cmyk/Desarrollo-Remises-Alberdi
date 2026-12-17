@@ -7,7 +7,7 @@ import L from 'leaflet';
 import { io } from 'socket.io-client';
 import 'leaflet/dist/leaflet.css';
 import './App.css';
-import { UserPlus, Car, Map as MapIcon, DollarSign } from 'lucide-react';
+import { UserPlus, Car, Map as MapIcon, DollarSign, PhoneCall } from 'lucide-react';
 import Drivers from './pages/Drivers';
 import NewUser from './pages/NewUser';
 import Finances from './pages/Finances';
@@ -204,7 +204,6 @@ function DashboardMap() {
       <header>
         <h1>Mapa en Vivo (Casilda)</h1>
       </header>
-      <PhoneDispatch drivers={driversList} />
       
       <div className="map-wrapper">
         <MapContainer center={[-33.044167, -61.168056]} zoom={14} style={{ height: '100%', width: '100%' }}>
@@ -452,6 +451,7 @@ function Layout({ children }) {
         </div>
         <ul>
           <li><Link to="/" className={location.pathname === '/' ? 'active' : ''}><MapIcon /> {!isCollapsed && "Mapa en Vivo"}</Link></li>
+          <li><Link to="/pedidos-telefonicos" className={location.pathname === '/pedidos-telefonicos' ? 'active' : ''}><PhoneCall /> {!isCollapsed && "Pedidos Telefónicos"}</Link></li>
           <li><Link to="/choferes" className={location.pathname === '/choferes' ? 'active' : ''}><Car /> {!isCollapsed && "Choferes"}</Link></li>
           <li><Link to="/finanzas" className={location.pathname === '/finanzas' ? 'active' : ''}><DollarSign /> {!isCollapsed && "Finanzas"}</Link></li>
           <li><Link to="/configuracion" className={location.pathname === '/configuracion' ? 'active' : ''}><SettingsIcon /> {!isCollapsed && "Configuración"}</Link></li>
@@ -607,6 +607,7 @@ export default function App() {
           <Layout>
             <Routes>
               <Route path="/" element={<DashboardMap />} />
+              <Route path="/pedidos-telefonicos" element={<PhoneDispatch />} />
               <Route path="/choferes" element={<Drivers />} />
               <Route path="/nuevo-usuario" element={<NewUser />} />
               <Route path="/finanzas" element={<Finances />} />

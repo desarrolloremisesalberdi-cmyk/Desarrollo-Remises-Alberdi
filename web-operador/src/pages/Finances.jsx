@@ -12,11 +12,15 @@ import {
   ChevronRight, 
   FileText, 
   X, 
-  RotateCcw 
+  RotateCcw,
+  Smartphone,
+  PhoneCall
 } from 'lucide-react';
 
 
 export default function Finances() {
+  // Solapa de origen: 'app' (viajes por aplicación con comisión) o 'operador' (pedidos telefónicos 0% comisión)
+  const [sourceTab, setSourceTab] = useState('app');
   // Modos principales: 'semana', 'quincena', 'mes', 'hoy', 'todo'
   const [periodType, setPeriodType] = useState('semana');
   // Para quincenas: 1 (1 al 15) o 2 (16 al fin de mes)
@@ -158,8 +162,9 @@ export default function Finances() {
   }, [periodType, quincenaHalf, weekOffset, monthOffset]);
 
   const filters = new URLSearchParams();
+  filters.set('origen', sourceTab);
   if (selectedDriver !== 'todos') filters.set('chofer', selectedDriver);
-  if (passengerFilter) filters.set('pasajero', passengerFilter);
+  if (sourceTab === 'app' && passengerFilter) filters.set('pasajero', passengerFilter);
   if (rangeInfo.start && rangeInfo.end) {
     filters.set('desde', rangeInfo.start.toISOString());
     filters.set('hasta', new Date(rangeInfo.end.getTime() + 1).toISOString());
@@ -194,6 +199,7 @@ export default function Finances() {
 
   // Info del chofer seleccionado si no es 'todos'
   const currentDriverObj = driverOptions.find(d => String(d.id) === String(selectedDriver));
+  const isOperatorTab = sourceTab === 'operador';
 
   return (
     <div className="page-container">
@@ -205,6 +211,35 @@ export default function Finances() {
           </p>
         </div>
       </header>
+
+      {/* SOLAPAS INDEPENDIENTES: VIAJES POR APP vs PEDIDOS DEL OPERADOR */}
+      <div className="finance-source-tabs" role="tablist" aria-label="Origen de los viajes">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sourceTab === 'app'}
+          className={`finance-source-tab ${sourceTab === 'app' ? 'active' : ''}`}
+          onClick={() => setSourceTab('app')}
+        >
+          <Smartphone size={16} />
+          <span>Viajes por App</span>
+          <small>Con comisión agencia</small>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sourceTab === 'operador'}
+          className={`finance-source-tab ${sourceTab === 'operador' ? 'active operator' : ''}`}
+          onClick={() => {
+            setSourceTab('operador');
+            setPassengerFilter('');
+          }}
+        >
+          <PhoneCall size={16} />
+          <span>Pedidos del Operador</span>
+          <small>Sin comisión (0%)</small>
+        </button>
+      </div>
 
       {/* PANEL DIDÁCTICO DE FILTROS: PERÍODO Y CHOFER */}
       <div className="period-control-card">
@@ -275,16 +310,18 @@ export default function Finances() {
               <option value="sin_asignar">Sin Asignar</option>
             </select>
           </div>
-          <form className="driver-selector-box" onSubmit={event => {
-            event.preventDefault();
-            const name = new FormData(event.currentTarget).get('pasajero');
-            setPassengerFilter(name.trim().replace(/\s+/g, ' '));
-          }}>
-            <label>Pasajero <input className="driver-select" name="pasajero" type="search"
-              placeholder="Nombre o apellido" maxLength={120} /></label>
-            <button className="btn" type="submit">Filtrar</button>
-            {passengerFilter && <button className="btn" type="reset" onClick={() => setPassengerFilter('')}>Limpiar</button>}
-          </form>
+          {!isOperatorTab && (
+            <form className="driver-selector-box" onSubmit={event => {
+              event.preventDefault();
+              const name = new FormData(event.currentTarget).get('pasajero');
+              setPassengerFilter(name.trim().replace(/\s+/g, ' '));
+            }}>
+              <label>Pasajero <input className="driver-select" name="pasajero" type="search"
+                placeholder="Nombre o apellido" maxLength={120} /></label>
+              <button className="btn" type="submit">Filtrar</button>
+              {passengerFilter && <button className="btn" type="reset" onClick={() => setPassengerFilter('')}>Limpiar</button>}
+            </form>
+          )}
         </div>
 
         {/* Fila 2: Explicación Didáctica del Rango y Sub-controles de Navegación */}
@@ -418,7 +455,11 @@ export default function Finances() {
         <div className="kpi-card total">
           <div className="kpi-icon"><DollarSign size={24} /></div>
           <div className="kpi-data">
-            <h3>{selectedDriver !== 'todos' && currentDriverObj ? `Recaudación Móvil #${currentDriverObj.numero_movil || '?'}` : 'Recaudación Total'}</h3>
+            <h3>
+              {selectedDriver !== 'todos' && currentDriverObj
+                ? `Recaudación Móvil #${currentDriverObj.numero_movil || '?'}`
+                : (isOperatorTab ? 'Recaudación Pedidos Operador' : 'Recaudación Total (App)')}
+            </h3>
             <h2>${totalRevenue.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</h2>
             <p>
               {completedCount} {completedCount === 1 ? 'viaje completado' : 'viajes completados'}
@@ -427,25 +468,40 @@ export default function Finances() {
           </div>
         </div>
 
-        <div className="kpi-card cash">
-          <div className="kpi-icon"><Banknote size={24} /></div>
-          <div className="kpi-data">
-            <h3>Comisión Agencia {tarifas ? `(${tarifas.porcentaje_comision_agencia}%)` : ''}</h3>
-            <h2>${totalCommission.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h2>
-            <p>
-              {selectedDriver !== 'todos' && currentDriverObj 
-                ? `A rendir por Móvil #${currentDriverObj.numero_movil || '?'}` 
-                : 'A rendir por choferes'}
-            </p>
+        {!isOperatorTab ? (
+          <div className="kpi-card cash">
+            <div className="kpi-icon"><Banknote size={24} /></div>
+            <div className="kpi-data">
+              <h3>Comisión Agencia {tarifas ? `(${tarifas.porcentaje_comision_agencia}%)` : ''}</h3>
+              <h2>${totalCommission.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h2>
+              <p>
+                {selectedDriver !== 'todos' && currentDriverObj 
+                  ? `A rendir por Móvil #${currentDriverObj.numero_movil || '?'}` 
+                  : 'A rendir por choferes (solo viajes por App)'}
+              </p>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="kpi-card cash">
+            <div className="kpi-icon"><Banknote size={24} /></div>
+            <div className="kpi-data">
+              <h3>Efectivo en Mano</h3>
+              <h2>${totalCash.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</h2>
+              <p>Pedidos generados por el operador · Sin comisión de app</p>
+            </div>
+          </div>
+        )}
 
         <div className="kpi-card digital">
           <div className="kpi-icon"><CreditCard size={24} /></div>
           <div className="kpi-data">
             <h3>Transferencias / Digital</h3>
             <h2>${totalDigital.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</h2>
-            <p>Efectivo en mano: ${totalCash.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</p>
+            <p>
+              {isOperatorTab
+                ? 'Sin retención de comisión de aplicación'
+                : `Efectivo en mano: $${totalCash.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`}
+            </p>
           </div>
         </div>
       </div>
@@ -453,7 +509,10 @@ export default function Finances() {
       {/* Tabla de Viajes Filtrados */}
       <div className="table-container">
         <div className="table-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2><TrendingUp size={20} style={{ marginRight: 10 }} /> Historial de Viajes</h2>
+          <h2>
+            <TrendingUp size={20} style={{ marginRight: 10 }} />
+            {isOperatorTab ? 'Historial de Pedidos del Operador' : 'Historial de Viajes por App'}
+          </h2>
           <span style={{ fontSize: '13px', color: '#94a3b8' }}>
             {report ? `Mostrando ${filteredTrips.length} de ${report.registros} registros`
               : failedRequest === query ? 'No se pudieron cargar las finanzas' : 'Cargando finanzas...'}
@@ -490,9 +549,13 @@ export default function Finances() {
                       : (trip.chofer_nombre ? `${trip.chofer_nombre} ${trip.chofer_apellido || ''}`.trim() : 'Sin asignar')}
                   </td>
                   <td>
-                    {trip.pasajero_nombre || 'Sin pasajero registrado'} {trip.pasajero_apellido || ''}
+                    {trip.es_operador
+                      ? 'Pedido telefónico (Operador)'
+                      : `${trip.pasajero_nombre || 'Sin pasajero registrado'} ${trip.pasajero_apellido || ''}`.trim()}
                     {(trip.origen_direccion || trip.destino_direccion) && (
-                      <div>{[trip.origen_direccion, trip.destino_direccion].filter(Boolean).join(' → ')}</div>
+                      <div style={{ color: '#94a3b8', fontSize: '12px', marginTop: '2px' }}>
+                        {[trip.origen_direccion, trip.destino_direccion].filter(Boolean).join(' → ')}
+                      </div>
                     )}
                   </td>
                   <td>
