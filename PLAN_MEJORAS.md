@@ -377,8 +377,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · AUT-01, BDD-02, OPE-04
 - **Criterios de aceptación** · Una persona autorizada gestiona piezas y vigencias. Cada app muestra solo piezas activas de su público dentro de la vigencia. La rotación no utiliza animaciones. El chofer conserva visibilidad y acceso a navegación y controles. Un cambio se refleja usando la misma versión instalada.
 - **Pruebas necesarias** · Web · CRUD, acceso por rol, archivos válidos y rechazados, rotación, segmentación y límites de fecha. Android · aparición y retiro sin actualización, convivencia con mapa y panel colapsado o expandido y recorrido de chofer sin distracciones.
-- **Resultado de las pruebas** · 013 aplicada con respaldo. Soluciones Casilda activa, enlace HTTPS persistido, entregado al pasajero y editable en Chrome. El backend ocultó el anuncio al chofer con viaje activo.
-- **Última actualización** · 2026-12-04
+- **Resultado de las pruebas** · 013 aplicada con respaldo. Soluciones Casilda activa, enlace HTTPS persistido, entregado al pasajero y editable en Chrome. El backend ocultó el anuncio al chofer con viaje activo. El 2026-12-17, por solicitud del propietario, se ocultó temporalmente el acceso «Publicidad» del menú lateral del operador en `web-operador/src/App.jsx` conservando la ruta y el módulo intactos para reactivación futura.
+- **Última actualización** · 2026-12-17
 
 ## Visualización de mapas y rutas
 

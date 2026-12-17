@@ -455,7 +455,6 @@ function Layout({ children }) {
           <li><Link to="/choferes" className={location.pathname === '/choferes' ? 'active' : ''}><Car /> {!isCollapsed && "Choferes"}</Link></li>
           <li><Link to="/finanzas" className={location.pathname === '/finanzas' ? 'active' : ''}><DollarSign /> {!isCollapsed && "Finanzas"}</Link></li>
           <li><Link to="/configuracion" className={location.pathname === '/configuracion' ? 'active' : ''}><SettingsIcon /> {!isCollapsed && "Configuración"}</Link></li>
-          <li><Link to="/publicidad" className={location.pathname === '/publicidad' ? 'active' : ''}>Publicidad</Link></li>
         </ul>
         <button type="button" className="btn" onClick={signOut} disabled={signingOut}>Cerrar sesión</button>
         {signOutError && <p role="alert">{signOutError}</p>}
