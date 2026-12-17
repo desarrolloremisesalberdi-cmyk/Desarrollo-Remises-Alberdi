@@ -171,19 +171,6 @@ export default function Configuration() {
       <header>
         <h1><Settings size={28} style={{ marginRight: 10, verticalAlign: 'middle' }} /> Configuración del Sistema</h1>
       </header>
-      {coverage && (
-        <form onSubmit={saveCoverage} className="card">
-          <h2>Cobertura del servicio</h2>
-          {Object.entries({ lat: 'Latitud', lng: 'Longitud', radiusKm: 'Radio geográfico en km' }).map(([key, label]) => (
-            <label key={key}>{label}
-              <input type="number" step="any" required disabled={!coverage.editable} value={coverage[key]}
-                onChange={event => setCoverage(previous => ({ ...previous, [key]: event.target.value }))} />
-            </label>
-          ))}
-          {coverage.editable && <button type="submit" className="btn">Guardar cobertura</button>}
-          {coverageMessage && <p role="status">{coverageMessage}</p>}
-        </form>
-      )}
 
       <form onSubmit={handleSave} className="finance-summary" style={{ display: 'block', maxWidth: '800px', background: '#1f2937', padding: '20px', borderRadius: '12px' }}>
         <h2 style={{ marginBottom: '20px', borderBottom: '1px solid #374151', paddingBottom: '10px' }}>Modificar Tarifas</h2>
@@ -282,6 +269,52 @@ export default function Configuration() {
           <button type="submit" style={{ background: '#10b981', color: '#fff', border: 'none', padding: '10px 15px', borderRadius: '5px', cursor: 'pointer' }}>Agregar</button>
         </form>
       </div>
+
+      {/* Cobertura del Servicio */}
+      {coverage && (
+        <form
+          onSubmit={saveCoverage}
+          className="finance-summary"
+          style={{ display: 'block', maxWidth: '800px', background: '#1f2937', padding: '20px', borderRadius: '12px', marginTop: '20px' }}
+        >
+          <h2 style={{ marginBottom: '6px', borderBottom: '1px solid #374151', paddingBottom: '10px' }}>
+            Cobertura del servicio
+          </h2>
+          <p style={{ color: '#94a3b8', fontSize: '13px', margin: '10px 0 18px' }}>
+            Punto central y radio máximo (en km) dentro del cual se aceptan viajes en Casilda y la zona.
+          </p>
+          <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
+            {Object.entries({ lat: 'Latitud', lng: 'Longitud', radiusKm: 'Radio geográfico en km' }).map(([key, label]) => (
+              <div className="form-group" key={key}>
+                <label htmlFor={`coverage-${key}`}>{label}</label>
+                <input
+                  id={`coverage-${key}`}
+                  type="number"
+                  step="any"
+                  required
+                  disabled={!coverage.editable}
+                  value={coverage[key]}
+                  onChange={event => setCoverage(previous => ({ ...previous, [key]: event.target.value }))}
+                />
+              </div>
+            ))}
+          </div>
+          {coverage.editable && (
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ marginTop: '16px', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+            >
+              <Save size={16} /> Guardar cobertura
+            </button>
+          )}
+          {coverageMessage && (
+            <p role="status" style={{ marginTop: '12px', color: '#34d399', fontSize: '13px', fontWeight: 600 }}>
+              {coverageMessage}
+            </p>
+          )}
+        </form>
+      )}
 
     </main>
   );

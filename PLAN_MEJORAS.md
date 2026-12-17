@@ -303,8 +303,8 @@ El avance se calcula como (IMPLEMENTADO + VERIFICADO) / total × 100. Cada tarea
 - **Dependencias** · AUT-01, BDD-02, OPE-02
 - **Criterios de aceptación** · El límite inicial es 100 km y puede cambiarlo un rol autorizado. La API admite solicitudes dentro y en el límite y rechaza las de fuera. El cambio de cobertura no modifica búsqueda de choferes, ruta ni reglas de tarifa o pago.
 - **Pruebas necesarias** · API · 40 km, justo por debajo de 100 km, exactamente 100 km y justo por encima. Web · configuración y permisos. Android y web pasajero · mensajes de cobertura y regresión interurbana con ruta vial distinta de la distancia geográfica.
-- **Resultado de las pruebas** · 011 aplicada. La configuración cambió por administrador, persistió tras reiniciar y el backend rechazó coordenadas inválidas, fuera de radio y destinos fijos sin coordenadas verificadas. Pendiente validación de interfaz en Android. Ver pruebas/pru-01/MIGRACIONES-010-012.md.
-- **Última actualización** · 2026-12-04
+- **Resultado de las pruebas** · 011 aplicada. La configuración cambió por administrador, persistió tras reiniciar y el backend rechazó coordenadas inválidas, fuera de radio y destinos fijos sin coordenadas verificadas. Pendiente validación de interfaz en Android. Ver pruebas/pru-01/MIGRACIONES-010-012.md. El 2026-12-17 se corrigió el diseño del bloque «Cobertura del servicio» en `web-operador/src/pages/Configuration.jsx` (retirando la clase `card` con recorte y reubicándolo con el estilo oscuro `.form-grid`/`.form-group` debajo de Destinos Fijos). Compilación Vite satisfactoria (`520 ms`).
+- **Última actualización** · 2026-12-17
 
 ## Panel del operador
 
